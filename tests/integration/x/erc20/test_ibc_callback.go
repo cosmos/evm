@@ -5,6 +5,17 @@ import (
 	"fmt"
 	"math/big"
 
+	"cosmossdk.io/math"
+	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
+	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
+	sdk "github.com/cosmos/cosmos-sdk/types"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
+	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
+	transfertypes "github.com/cosmos/ibc-go/v11/modules/apps/transfer/types"
+	clienttypes "github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
+	channeltypes "github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
+	ibcgotesting "github.com/cosmos/ibc-go/v11/testing"
+	ibcmock "github.com/cosmos/ibc-go/v11/testing/mock"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core"
 	"github.com/stretchr/testify/mock"
@@ -19,19 +30,6 @@ import (
 	erc20mocks "github.com/cosmos/evm/x/erc20/types/mocks"
 	"github.com/cosmos/evm/x/vm/statedb"
 	evmtypes "github.com/cosmos/evm/x/vm/types"
-	transfertypes "github.com/cosmos/ibc-go/v11/modules/apps/transfer/types"
-	clienttypes "github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
-	channeltypes "github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
-	ibcgotesting "github.com/cosmos/ibc-go/v11/testing"
-	ibcmock "github.com/cosmos/ibc-go/v11/testing/mock"
-
-	"cosmossdk.io/math"
-
-	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
-	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
-	sdk "github.com/cosmos/cosmos-sdk/types"
-	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
-	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
 )
 
 var erc20Denom = "erc20:0xdac17f958d2ee523a2206206994597c13d831ec7"
@@ -493,10 +491,7 @@ func (s *KeeperTestSuite) TestConvertCoinToERC20FromPacket_GasConfigPreserved() 
 	ctx = ctx.WithKVGasConfig(kvGas).WithTransientKVGasConfig(transientGas)
 
 	var capturedCtx sdk.Context
-	evmMock.On("CallEVM",
-		mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
-		mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
-	).Run(func(args mock.Arguments) {
+	expectViewCallEVM(evmMock, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 		capturedCtx = args.Get(0).(sdk.Context)
 	}).Return((*evmtypes.MsgEthereumTxResponse)(nil), errors.New("mock evm error"))
 	evmMock.On("KVStoreKeys").Return(map[string]storetypes.StoreKey{}).Maybe()
@@ -506,8 +501,8 @@ func (s *KeeperTestSuite) TestConvertCoinToERC20FromPacket_GasConfigPreserved() 
 
 	s.Require().NoError(customKeeper.ConvertCoinToERC20FromPacket(ctx, data))
 
-	// capturedCtx is only set if CallEVM was reached. A zeroed GasConfig would not
-	// equal kvGas, so these assertions also verify that CallEVM was called.
+	// capturedCtx is only set if the non-committing CallEVM was reached. A zeroed
+	// GasConfig would not equal kvGas, so these assertions also verify the view call.
 	s.Require().Equal(kvGas, capturedCtx.KVGasConfig(), "KV gas config must not be zeroed before EVM call")
 	s.Require().Equal(transientGas, capturedCtx.TransientKVGasConfig(), "transient KV gas config must not be zeroed before EVM call")
 }
@@ -714,10 +709,7 @@ func (s *KeeperTestSuite) TestConvertCoinToERC20FromPacketFailedConversionKeepsR
 	balanceRet, err := contracts.ERC20MinterBurnerDecimalsContract.ABI.Methods["balanceOf"].Outputs.Pack(big.NewInt(0))
 	s.Require().NoError(err)
 	// balanceOf succeeds, transfer fails after the coins have been escrowed.
-	evmMock.On("CallEVM",
-		mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
-		mock.Anything, mock.Anything, mock.Anything, "balanceOf", mock.Anything,
-	).Return(&evmtypes.MsgEthereumTxResponse{Ret: balanceRet}, nil)
+	expectViewCallEVM(evmMock, "balanceOf", s.keyring.GetAddr(0)).Return(&evmtypes.MsgEthereumTxResponse{Ret: balanceRet}, nil)
 	var activeParentGasMeter storetypes.GasMeter
 	var parentGasBeforeConversion uint64
 	evmMock.On("CallEVM",

@@ -1,7 +1,6 @@
 package keeper
 
 import (
-	"errors"
 	"math/big"
 
 	errorsmod "cosmossdk.io/errors"
@@ -137,10 +136,7 @@ func (k *Keeper) CallEVMViewWithData(ctx sdk.Context, from common.Address, contr
 
 	res, err := k.CallEVMWithData(execCtx, stateDB, from, contract, data, false, false, effectiveGasCap)
 	if err != nil {
-		parentOutOfGas := limitedByParent &&
-			(res != nil && res.VmError == vm.ErrOutOfGas.Error() ||
-				res == nil && (errors.Is(err, core.ErrIntrinsicGas) || errors.Is(err, core.ErrFloorDataGas)))
-		if parentOutOfGas {
+		if limitedByParent && res != nil && res.VmError == vm.ErrOutOfGas.Error() {
 			ctx.GasMeter().ConsumeGas(remainingGas, "apply evm message")
 			return res, errorsmod.Wrap(sdkerrors.ErrOutOfGas, err.Error())
 		}
