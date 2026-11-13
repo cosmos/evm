@@ -17,6 +17,7 @@
 - [GHSA-8cxx-vw6q-h8r8](https://github.com/cosmos/evm/security/advisories/GHSA-8cxx-vw6q-h8r8) Recover panics in the recheck mempool's ante handler calls so a pooled transaction that panics during CheckTx/ReCheck (e.g. an IBC timeout refund converting into a malicious ERC20) is rejected or dropped instead of crashing the node.
 - [GHSA-pqc8-5qh6-qxjg](https://github.com/cosmos/evm/security/advisories/GHSA-pqc8-5qh6-qxjg) Stop applying the StateDB gas refund counter to internal EVM calls (e.g. from precompiles, the ERC20 module, or other native modules).
 - [GHSA-r2rq-4qfm-5rqc](https://github.com/cosmos/evm/security/advisories/GHSA-r2rq-4qfm-5rqc) (state-breaking) Burn the native balance the EVM destroys on `StateDB` commit, so the `x/bank` total supply keeps matching the sum of balances.
+- [GHSA-2999-w3cc-ccf6](https://github.com/cosmos/evm/security/advisories/GHSA-2999-w3cc-ccf6) Disable caller-supplied JavaScript tracer code in trace queries by default, including for `muxTracer` children. Operators can re-enable it with the new `json-rpc.enable-custom-js-tracers` app config option. The trace timeout is now parsed, and required to be positive, before any tracer is constructed.
 
 ## v0.7.4
 
