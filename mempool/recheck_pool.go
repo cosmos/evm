@@ -210,7 +210,7 @@ func (m *RecheckMempool) Insert(_ context.Context, tx sdk.Tx) (err error) {
 		ctx, write = m.rechecker.GetContext()
 	}
 
-	if _, err := m.rechecker.RecheckCosmos(ctx, tx); err != nil {
+	if err := m.recheckTx(ctx, tx); err != nil {
 		return fmt.Errorf("ante handler failed: %w", err)
 	}
 
@@ -229,6 +229,23 @@ func (m *RecheckMempool) Insert(_ context.Context, tx sdk.Tx) (err error) {
 	m.markTxInserted(tx)
 
 	return nil
+}
+
+// recheckTx runs the ante handler for tx through the rechecker and converts
+// any panic into an error, so that a panic triggered by a pooled transaction
+// drops the transaction instead of crashing the recheck goroutine or the insert
+// path. The rechecker's branched context is only written on success, so partial
+// state changes from a panicked run are discarded.
+func (m *RecheckMempool) recheckTx(ctx sdk.Context, tx sdk.Tx) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			m.logger.Error("ante handler panicked during recheck", "panic", r)
+			err = fmt.Errorf("ante handler panicked: %v", r)
+		}
+	}()
+
+	_, err = m.rechecker.RecheckCosmos(ctx, tx)
+	return err
 }
 
 // Remove is a noop for this pool. All removals are processed during the async
@@ -475,7 +492,7 @@ func (m *RecheckMempool) runRecheck(done chan struct{}, newHead *ethtypes.Header
 		keepFuturesOnError := false
 		if !invalidTx {
 			ctx, write := m.rechecker.GetContext()
-			_, err := m.rechecker.RecheckCosmos(ctx, txn)
+			err := m.recheckTx(ctx, txn)
 			if err == nil {
 				write()
 				m.markTxRechecked(txn)

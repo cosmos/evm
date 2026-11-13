@@ -1126,6 +1126,52 @@ func mustGenKey(t *testing.T) *ecdsa.PrivateKey {
 	return k
 }
 
+// A panic raised by the ante handler for a pooled tx (e.g. attacker-supplied
+// EVM code reached through an IBC timeout callback) must drop the tx instead
+// of crashing the recheck goroutine or the insert path, regardless of whether
+// the Rechecker implementation recovers panics itself.
+func TestRecheckMempool_RecheckRecoversAntePanic(t *testing.T) {
+	ctx := newRecheckTestContext()
+	tracker := reserver.NewReservationTracker()
+	handle := tracker.NewHandle(1)
+	bc := newTestBlockchain(t, ctx)
+	reapList := newTestReapList()
+
+	panicSet := make(map[sdk.Tx]bool)
+	anteHandler := func(ctx sdk.Context, tx sdk.Tx, _ bool) (sdk.Context, error) {
+		if panicSet[tx] {
+			panic("Int overflow")
+		}
+		return ctx, nil
+	}
+	rc := newMockRechecker(ctx, anteHandler)
+
+	mp := mempool.NewRecheckMempool(
+		nil, 0, handle, rc,
+		newTestRecheckedTxs(), reapList, bc, log.NewNopLogger(),
+	)
+	mp.Start(testHeader(0))
+	t.Cleanup(func() { require.NoError(t, mp.Close()) })
+
+	keep := newRecheckTestTx(t, mustGenKey(t))
+	doomed := newRecheckTestTx(t, mustGenKey(t))
+	require.NoError(t, mp.Insert(ctx, keep))
+	require.NoError(t, mp.Insert(ctx, doomed))
+
+	// a tx whose ante handler panics on insert is rejected without crashing
+	third := newRecheckTestTx(t, mustGenKey(t))
+	panicSet[third] = true
+	require.NotPanics(t, func() {
+		require.Error(t, mp.Insert(ctx, third))
+	})
+
+	// a pooled tx whose ante handler panics on recheck is dropped, and the
+	// recheck goroutine survives
+	panicSet[doomed] = true
+	require.NotPanics(t, func() { mp.TriggerRecheckSync(testHeader(1)) })
+	require.Equal(t, 1, mp.CountTx(), "panicking tx should be removed from pool")
+}
+
 func TestRecheckMempool_ReplacementDropsFromReapList(t *testing.T) {
 	ctx := newRecheckTestContext()
 	tracker := reserver.NewReservationTracker()
