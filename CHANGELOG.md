@@ -49,6 +49,7 @@
 - [GHSA-7cxm-ggr3-5j9j](https://github.com/cosmos/evm/security/advisories/GHSA-7cxm-ggr3-5j9j) (state-breaking) Enable the Osaka hardfork in the default EVM chain config, and update evmd to use Ethereum mainnet's default block gas limit (60M) instead of CometBFT's unlimited `-1`.
 - [GHSA-pqc8-5qh6-qxjg](https://github.com/cosmos/evm/security/advisories/GHSA-pqc8-5qh6-qxjg) Stop applying the StateDB gas refund counter to internal EVM calls (e.g. from precompiles, the ERC20 module, or other native modules).
 - [GHSA-8cxx-vw6q-h8r8](https://github.com/cosmos/evm/security/advisories/GHSA-8cxx-vw6q-h8r8) Recover panics in the recheck mempool's ante handler calls so a pooled transaction that panics during CheckTx/ReCheck is rejected or dropped instead of crashing the node.
+- [\#1316](https://github.com/cosmos/evm/pull/1316) Set the fee recipient module when building the ante handler so a restarted node doesn't panic on its first EVM tx before any Cosmos tx has run.
 - [\#1302](https://github.com/cosmos/evm/pull/1302) Stop leaking the `eth_feeHistory` block fetcher goroutines when more than one fetch of a batch fails.
 - [\#1336](https://github.com/cosmos/evm/pull/1336) (state-breaking) Bech32 precompile: `bech32ToHex` rejects addresses that are not 20 bytes instead of truncating them (for example a 32-byte module or ICA address) to an unrelated 20-byte address.
 - [GHSA-c6xv-pppp-rjw6](https://github.com/cosmos/evm/security/advisories/GHSA-c6xv-pppp-rjw6) Refuse to self-destruct a contract that still has delegations, redelegations or unbonding delegations.
