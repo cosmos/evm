@@ -281,5 +281,9 @@ func (md MonoDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool, ne
 		return ctx, err
 	}
 
+	// The MsgEthereumTx handler only executes a tx recorded here, which is how
+	// it rejects messages that another message dispatched around this handler.
+	md.evmKeeper.SetAnteVerifiedSender(ctx, ethTx.Hash(), fromAddr)
+
 	return next(ctx, tx, simulate)
 }
