@@ -39,12 +39,19 @@ import (
 // adds missing methods
 type ExtendedEVMKeeper struct {
 	*vmtypes.EVMKeeper
+	// anteVerifiedSendersByTxHash holds every sender the decorator recorded.
+	anteVerifiedSendersByTxHash map[common.Hash]common.Address
 }
 
 func NewExtendedEVMKeeper() *ExtendedEVMKeeper {
 	return &ExtendedEVMKeeper{
-		EVMKeeper: vmtypes.NewEVMKeeper(),
+		EVMKeeper:                   vmtypes.NewEVMKeeper(),
+		anteVerifiedSendersByTxHash: map[common.Hash]common.Address{},
 	}
+}
+
+func (k *ExtendedEVMKeeper) SetAnteVerifiedSender(_ sdk.Context, ethTxHash common.Hash, verifiedSender common.Address) {
+	k.anteVerifiedSendersByTxHash[ethTxHash] = verifiedSender
 }
 
 func (k *ExtendedEVMKeeper) NewEVM(_ sdk.Context, _ core.Message, _ *statedb.EVMConfig, _ *tracing.Hooks, _ vm.StateDB) *vm.EVM {
@@ -142,9 +149,10 @@ func toMsgSlice(msgs []*evmsdktypes.MsgEthereumTx) []sdk.Msg {
 }
 
 type monoTestEnv struct {
-	dec     evm.MonoDecorator
-	privKey *ethsecp256k1.PrivKey
-	cfg     encoding.Config
+	dec       evm.MonoDecorator
+	evmKeeper *ExtendedEVMKeeper
+	privKey   *ethsecp256k1.PrivKey
+	cfg       encoding.Config
 }
 
 func setupMonoEnv(t *testing.T) monoTestEnv {
@@ -170,9 +178,10 @@ func setupMonoEnv(t *testing.T) monoTestEnv {
 	feemarketParams := feeMarketKeeper.GetParams(sdk.Context{})
 
 	return monoTestEnv{
-		dec:     evm.NewEVMMonoDecorator(accountKeeper, feeMarketKeeper, keeper, 0, &params, &feemarketParams),
-		privKey: privKey,
-		cfg:     encoding.MakeConfig(uint64(constants.EighteenDecimalsChainID)),
+		dec:       evm.NewEVMMonoDecorator(accountKeeper, feeMarketKeeper, keeper, 0, &params, &feemarketParams),
+		evmKeeper: keeper,
+		privKey:   privKey,
+		cfg:       encoding.MakeConfig(uint64(constants.EighteenDecimalsChainID)),
 	}
 }
 
@@ -222,15 +231,22 @@ func TestMonoDecorator(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			env := setupMonoEnv(t)
-			tx, err := utiltx.PrepareEthTx(env.cfg.TxConfig, nil, toMsgSlice(tc.buildMsgs(env))...)
+			ethMsgs := tc.buildMsgs(env)
+			tx, err := utiltx.PrepareEthTx(env.cfg.TxConfig, nil, toMsgSlice(ethMsgs)...)
 			require.NoError(t, err)
 
 			newCtx, err := env.dec.AnteHandle(newMonoCtx(), tx, true, func(ctx sdk.Context, _ sdk.Tx, _ bool) (sdk.Context, error) { return ctx, nil })
 			if tc.expErr == "" {
 				require.NoError(t, err)
 				require.NotNil(t, newCtx)
+
+				// the tx that passed is recorded for the msg server, under its signer
+				signerAddr := common.BytesToAddress(env.privKey.PubKey().Address().Bytes())
+				expectedVerifiedSenders := map[common.Hash]common.Address{ethMsgs[0].Hash(): signerAddr}
+				require.Equal(t, expectedVerifiedSenders, env.evmKeeper.anteVerifiedSendersByTxHash)
 			} else {
 				require.ErrorContains(t, err, tc.expErr)
+				require.Empty(t, env.evmKeeper.anteVerifiedSendersByTxHash, "a rejected tx must not be recorded as verified")
 			}
 		})
 	}
