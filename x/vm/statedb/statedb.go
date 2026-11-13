@@ -3,6 +3,7 @@ package statedb
 import (
 	"errors"
 	"fmt"
+	"math/big"
 	"slices"
 	"sort"
 
@@ -84,6 +85,21 @@ type StateDB struct {
 	// from index 0. Event counter tracks events to avoid having them reprocessed.
 	// On revert, this counter is rewound to the snapshot's event count.
 	processedEventsCount int
+
+	// destroyedBalance is the net x/bank balance drop of the dirty accounts
+	// over all the commits and flushes of this tx. The EVM never moves value
+	// out of accounts without crediting another one, except when it destroys
+	// it (e.g. SELFDESTRUCT), so this is the value to burn from the total
+	// supply on the final Commit.
+	destroyedBalance *big.Int
+}
+
+// supplyKeeper is implemented by keepers that hold the EVM coin in x/bank. It
+// is used to measure and burn the value the EVM destroys, which reaches x/bank
+// as plain balance writes that leave the total supply unchanged.
+type supplyKeeper interface {
+	GetBalance(ctx sdk.Context, addr common.Address) *uint256.Int
+	BurnDestroyedBalance(ctx sdk.Context, amount *big.Int) error
 }
 
 func (s *StateDB) CreateContract(address common.Address) {
@@ -726,6 +742,9 @@ func (s *StateDB) Commit() error {
 		if err := s.commitWithCtx(s.cacheCtx); err != nil {
 			return err
 		}
+		if err := s.burnDestroyedBalance(s.cacheCtx); err != nil {
+			return err
+		}
 		s.writeCache()
 		return nil
 	}
@@ -733,6 +752,9 @@ func (s *StateDB) Commit() error {
 	// stage writes here so a late failure leaves s.ctx untouched.
 	cacheCtx, writeCache := s.ctx.CacheContext()
 	if err := s.commitWithCtx(cacheCtx); err != nil {
+		return err
+	}
+	if err := s.burnDestroyedBalance(cacheCtx); err != nil {
 		return err
 	}
 	writeCache()
@@ -757,8 +779,14 @@ func (s *StateDB) FlushToCacheCtx() error {
 // commitWithCtx writes the dirty states to keeper
 // using the provided context
 func (s *StateDB) commitWithCtx(ctx sdk.Context) error {
+	sk, measureSupply := s.keeper.(supplyKeeper)
+	destroyed := new(big.Int)
 	for _, addr := range s.journal.sortedDirties() {
 		obj := s.stateObjects[addr]
+		var balanceBefore *uint256.Int
+		if measureSupply {
+			balanceBefore = sk.GetBalance(ctx, addr)
+		}
 		if obj.selfDestructed {
 			// For EIP-6780 same-tx self-destruct: persist code+account first so DeleteAccount's
 			// IsContract check can verify it, then immediately delete everything
@@ -792,6 +820,34 @@ func (s *StateDB) commitWithCtx(ctx sdk.Context) error {
 				}
 			}
 		}
+		if measureSupply {
+			destroyed.Add(destroyed, balanceBefore.ToBig())
+			destroyed.Sub(destroyed, sk.GetBalance(ctx, addr).ToBig())
+		}
 	}
+	if destroyed.Sign() != 0 {
+		s.journal.append(destroyedBalanceChange{prev: s.destroyedBalance})
+		if s.destroyedBalance != nil {
+			destroyed.Add(destroyed, s.destroyedBalance)
+		}
+		s.destroyedBalance = destroyed
+	}
+	return nil
+}
+
+// burnDestroyedBalance burns the value the EVM destroyed in this tx from the
+// x/bank total supply. It runs on the final Commit only: value measured at an
+// intermediate flush can still come back later in the tx, e.g. when a
+// self-destructed contract deleted by the flush sends out a balance it still
+// holds in memory.
+func (s *StateDB) burnDestroyedBalance(ctx sdk.Context) error {
+	if s.destroyedBalance == nil || s.destroyedBalance.Sign() <= 0 {
+		return nil
+	}
+	// destroyedBalance is only set when the keeper implements supplyKeeper.
+	if err := s.keeper.(supplyKeeper).BurnDestroyedBalance(ctx, s.destroyedBalance); err != nil {
+		return errorsmod.Wrap(err, "failed to burn destroyed balance")
+	}
+	s.destroyedBalance = nil
 	return nil
 }

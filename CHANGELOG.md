@@ -16,6 +16,7 @@
 - [GHSA-wgpp-mgq4-63f9](https://github.com/cosmos/evm/security/advisories/GHSA-wgpp-mgq4-63f9) Revert the multistore snapshot when a precompile call is rejected by the per-transaction call limit, so rejected calls no longer leak cache layers that are only written at commit time and delay block production.
 - [GHSA-8cxx-vw6q-h8r8](https://github.com/cosmos/evm/security/advisories/GHSA-8cxx-vw6q-h8r8) Recover panics in the recheck mempool's ante handler calls so a pooled transaction that panics during CheckTx/ReCheck (e.g. an IBC timeout refund converting into a malicious ERC20) is rejected or dropped instead of crashing the node.
 - [GHSA-pqc8-5qh6-qxjg](https://github.com/cosmos/evm/security/advisories/GHSA-pqc8-5qh6-qxjg) Stop applying the StateDB gas refund counter to internal EVM calls (e.g. from precompiles, the ERC20 module, or other native modules).
+- [GHSA-r2rq-4qfm-5rqc](https://github.com/cosmos/evm/security/advisories/GHSA-r2rq-4qfm-5rqc) (state-breaking) Burn the native balance the EVM destroys on `StateDB` commit, so the `x/bank` total supply keeps matching the sum of balances.
 
 ## v0.7.4
 

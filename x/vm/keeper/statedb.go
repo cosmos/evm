@@ -15,6 +15,7 @@ import (
 	"github.com/cosmos/evm/x/vm/types"
 
 	errorsmod "cosmossdk.io/errors"
+	sdkmath "cosmossdk.io/math"
 
 	"github.com/cosmos/cosmos-sdk/store/v2/prefix"
 	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
@@ -191,6 +192,21 @@ func (k *Keeper) SetBalanceWithLocked(ctx sdk.Context, addr common.Address, amou
 
 	newBalance := new(big.Int).Add(amount.ToBig(), locked)
 	return k.bankWrapper.SetBalance(ctx, cosmosAddr, newBalance)
+}
+
+// BurnDestroyedBalance reduces the x/bank total supply of the EVM coin by
+// amount, given in the extended denom. The StateDB uses it for the value the
+// EVM destroyed, which was already removed from account balances without a
+// supply update. The amount is credited to the module account and burned so
+// that the total supply and the sum of balances stay equal.
+func (k *Keeper) BurnDestroyedBalance(ctx sdk.Context, amount *big.Int) error {
+	moduleAddr := authtypes.NewModuleAddress(types.ModuleName)
+	coin := sdk.NewCoin(types.GetEVMCoinExtendedDenom(), sdkmath.NewIntFromBigInt(amount))
+	balance := k.bankWrapper.GetBalance(ctx, moduleAddr, types.GetEVMCoinDenom())
+	if err := k.bankWrapper.UncheckedSetBalance(ctx, moduleAddr, balance.Add(coin)); err != nil {
+		return err
+	}
+	return k.bankWrapper.BurnCoins(ctx, types.ModuleName, sdk.NewCoins(coin))
 }
 
 // SetAccount updates nonce/balance/codeHash together.

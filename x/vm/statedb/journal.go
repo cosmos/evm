@@ -18,6 +18,7 @@ package statedb
 
 import (
 	"bytes"
+	"math/big"
 	"sort"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -128,6 +129,9 @@ type (
 	refundChange struct {
 		prev uint64
 	}
+	destroyedBalanceChange struct {
+		prev *big.Int
+	}
 	addLogChange struct{}
 
 	// Changes to the access list
@@ -158,6 +162,7 @@ var (
 	_ JournalEntry = transientStorageChange{}
 	_ JournalEntry = codeChange{}
 	_ JournalEntry = refundChange{}
+	_ JournalEntry = destroyedBalanceChange{}
 	_ JournalEntry = addLogChange{}
 	_ JournalEntry = accessListAddAccountChange{}
 	_ JournalEntry = accessListAddSlotChange{}
@@ -257,6 +262,14 @@ func (ch refundChange) Revert(s *StateDB) {
 }
 
 func (ch refundChange) Dirtied() *common.Address {
+	return nil
+}
+
+func (ch destroyedBalanceChange) Revert(s *StateDB) {
+	s.destroyedBalance = ch.prev
+}
+
+func (ch destroyedBalanceChange) Dirtied() *common.Address {
 	return nil
 }
 
