@@ -2032,6 +2032,7 @@ func (s *KeeperTestSuite) TestQueryBaseFee() {
 				chainConfig.ShanghaiTime = &maxInt
 				chainConfig.CancunTime = &maxInt
 				chainConfig.PragueTime = &maxInt
+				chainConfig.OsakaTime = &maxInt
 
 				configurator := types.NewEVMConfigurator()
 				configurator.ResetTestConfig()
