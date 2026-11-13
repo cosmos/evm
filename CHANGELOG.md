@@ -43,6 +43,7 @@
 
 ### BUG FIXES
 
+- [GHSA-wgpp-mgq4-63f9](https://github.com/cosmos/evm/security/advisories/GHSA-wgpp-mgq4-63f9) Revert the multistore snapshot when a precompile call is rejected by the per-transaction call limit, so rejected calls no longer leak cache layers that are only written at commit time and delay block production.
 - [GHSA-7cxm-ggr3-5j9j](https://github.com/cosmos/evm/security/advisories/GHSA-7cxm-ggr3-5j9j) (state-breaking) Enable the Osaka hardfork in the default EVM chain config, and update evmd to use Ethereum mainnet's default block gas limit (60M) instead of CometBFT's unlimited `-1`.
 - [GHSA-pqc8-5qh6-qxjg](https://github.com/cosmos/evm/security/advisories/GHSA-pqc8-5qh6-qxjg) Stop applying the StateDB gas refund counter to internal EVM calls (e.g. from precompiles, the ERC20 module, or other native modules).
 - [GHSA-8cxx-vw6q-h8r8](https://github.com/cosmos/evm/security/advisories/GHSA-8cxx-vw6q-h8r8) Recover panics in the recheck mempool's ante handler calls so a pooled transaction that panics during CheckTx/ReCheck is rejected or dropped instead of crashing the node.
