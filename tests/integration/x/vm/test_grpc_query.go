@@ -844,6 +844,23 @@ func (s *KeeperTestSuite) TestEstimateGas() {
 			config.DefaultGasCap,
 		},
 		{
+			"fail - call requires more gas than the Osaka transaction gas limit",
+			func() types.TransactionArgs {
+				// Init code that hits INVALID unless more than 17,000,000 gas remains:
+				// GAS PUSH4 17_000_000 LT PUSH1 0x0b JUMPI INVALID JUMPDEST STOP
+				data := common.FromHex("0x5a630103664010600b57fe5b00")
+				addr := s.Keyring.GetAddr(0)
+				return types.TransactionArgs{
+					Data: (*hexutil.Bytes)(&data),
+					From: &addr,
+				}
+			},
+			false,
+			0,
+			false,
+			config.DefaultGasCap,
+		},
+		{
 			"contract creation but 'create' param disabled",
 			func() types.TransactionArgs {
 				addr := s.Keyring.GetAddr(0)
@@ -2087,6 +2104,7 @@ func (s *KeeperTestSuite) TestQueryBaseFee() {
 				chainConfig.ShanghaiTime = &maxInt
 				chainConfig.CancunTime = &maxInt
 				chainConfig.PragueTime = &maxInt
+				chainConfig.OsakaTime = &maxInt
 
 				configurator := types.NewEVMConfigurator()
 				configurator.ResetTestConfig()
