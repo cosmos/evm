@@ -104,10 +104,12 @@ func (s StaticPrecompiles) WithDistributionPrecompile(
 func (s StaticPrecompiles) WithICS02Precompile(
 	codec codec.Codec,
 	clientKeeper ibcutils.ClientKeeper,
+	clientV2Keeper ibcutils.ClientV2Keeper,
 ) StaticPrecompiles {
 	ibcClientPrecompile := ics02precompile.NewPrecompile(
 		codec,
 		clientKeeper,
+		clientV2Keeper,
 	)
 
 	s[ibcClientPrecompile.Address()] = ibcClientPrecompile
