@@ -479,6 +479,7 @@ func NewExampleApp(
 			app.TransferKeeper,
 			app.IBCKeeper.ChannelKeeper,
 			app.IBCKeeper.ClientKeeper,
+			app.IBCKeeper.ClientV2Keeper,
 			app.GovKeeper,
 			app.SlashingKeeper,
 			appCodec,

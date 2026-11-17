@@ -12,6 +12,7 @@
 
 ### BUG FIXES
 
+- [GHSA-g43m-jhw6-7whg](https://github.com/cosmos/evm/security/advisories/GHSA-g43m-jhw6-7whg) (state-breaking) Enforce the ibc-go v2 relayer allowlist (`AllowedRelayers`) in the ICS02 precompile's `updateClient`, mirroring the SDK `MsgUpdateClient` msg-server check, so a caller that is not on a client's allowlist can no longer advance or freeze the client through the precompile.
 - [GHSA-jm8v-28c7-5pf6](https://github.com/cosmos/evm/security/advisories/GHSA-jm8v-28c7-5pf6) (state-breaking) Revert the EVM state to an explicit snapshot after running the governance precompile's `getTallyResult` query so the SDK tally, which deletes the votes of active proposals, can no longer erase live governance votes when invoked through a signed EVM transaction.
 - [GHSA-6h3f-9jpj-8v6j](https://github.com/cosmos/evm/security/advisories/GHSA-6h3f-9jpj-8v6j) (state-breaking) Fix IBC receive callback post-execution balance check to only require the current packet's amount to be consumed, preventing a one-unit pre-fund of the derived receiver from persistently denying later callbacks.
 - [GHSA-pxv8-9vr5-j8w9](https://github.com/cosmos/evm/security/advisories/GHSA-pxv8-9vr5-j8w9) Reserve a Cosmos tx's fee payer and fee granter in the mempool address reserver, preventing a pair of txs backed by the same granter balance from being admitted across the EVM and Cosmos pools and halting block production in ProcessProposal.
