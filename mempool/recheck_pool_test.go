@@ -212,6 +212,42 @@ func TestRecheckMempool_Insert(t *testing.T) {
 	}
 }
 
+func TestRecheckMempool_Insert_ReservesFeeGranter(t *testing.T) {
+	tracker := reserver.NewReservationTracker()
+	handle := tracker.NewHandle(1)
+
+	ctx := newRecheckTestContext()
+	bc := newTestBlockchain(t, ctx)
+	rc := newMockRechecker(ctx, noopAnteHandler)
+
+	mp := mempool.NewRecheckMempool(
+		nil, 0, handle, rc,
+		newTestRecheckedTxs(), newTestReapList(), bc, log.NewNopLogger(),
+	)
+
+	signer := newRecheckTestAccount(t)
+	granter := newRecheckTestAccount(t)
+
+	// A tx signed by one account but with its fee deducted from a different
+	// fee granter must reserve the granter's address too, so that an EVM pool
+	// tx from the granter cannot be admitted on the same balance.
+	require.NoError(t, mp.Insert(ctx, newRecheckTestTxWithGranter(t, signer.key, granter.address)))
+
+	otherHandle := tracker.NewHandle(2)
+	require.True(t, otherHandle.Has(signer.address), "signer should be reserved")
+	require.True(t, otherHandle.Has(granter.address), "fee granter should be reserved")
+
+	// Once the granter backs a pending tx in this pool, another pool must
+	// reject a tx from the same granter, so that the granter's balance cannot
+	// be double-counted across pools.
+	otherPool := mempool.NewRecheckMempool(
+		nil, 0, tracker.NewHandle(3), newMockRechecker(ctx, noopAnteHandler),
+		newTestRecheckedTxs(), newTestReapList(), bc, log.NewNopLogger(),
+	)
+	err := otherPool.Insert(ctx, newRecheckTestTx(t, granter.key))
+	require.ErrorIs(t, err, reserver.ErrAlreadyReserved)
+}
+
 func TestRecheckMempool_Insert_PoolCapacity(t *testing.T) {
 	tracker := reserver.NewReservationTracker()
 	handle := tracker.NewHandle(1)
@@ -1210,12 +1246,20 @@ func newRecheckTestTx(t *testing.T, key *ecdsa.PrivateKey) sdk.Tx {
 	return &recheckTestTx{key: key}
 }
 
+// newRecheckTestTxWithGranter creates a minimal sdk.Tx whose fee granter is
+// granter.
+func newRecheckTestTxWithGranter(t *testing.T, key *ecdsa.PrivateKey, granter common.Address) sdk.Tx {
+	t.Helper()
+	return &recheckTestTx{key: key, feeGranter: granter.Bytes()}
+}
+
 // recheckTestTx is a minimal sdk.Tx implementation for unit testing.
 type recheckTestTx struct {
-	key      *ecdsa.PrivateKey
-	sequence uint64
-	gas      uint64
-	fee      sdk.Coins
+	key        *ecdsa.PrivateKey
+	sequence   uint64
+	gas        uint64
+	fee        sdk.Coins
+	feeGranter []byte
 }
 
 const recheckTestFeeDenom = "atest"
@@ -1249,7 +1293,7 @@ func (m *recheckTestTx) FeePayer() []byte {
 }
 
 func (m *recheckTestTx) FeeGranter() []byte {
-	return nil
+	return m.feeGranter
 }
 
 func (m *recheckTestTx) GetSigners() ([][]byte, error) {

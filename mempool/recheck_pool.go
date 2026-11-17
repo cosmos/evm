@@ -275,8 +275,9 @@ func (m *RecheckMempool) RemoveWithReason(_ context.Context, tx sdk.Tx, _ sdkmem
 	return m.Remove(tx)
 }
 
-// reserveTx extracts the signers of tx and acquires their reserver
-// holds. Returns any addresses who are now reserved, and any errors that occurred.
+// reserveTx extracts the signers and fee granter of tx and acquires their
+// reserver holds. Returns any addresses who are now reserved, and any errors
+// that occurred.
 func (m *RecheckMempool) reserveTx(tx sdk.Tx) ([]common.Address, error) {
 	addrs, err := extractEVMAddresses(m.signerExtractor, tx)
 	if err != nil {
@@ -290,10 +291,10 @@ func (m *RecheckMempool) reserveTx(tx sdk.Tx) ([]common.Address, error) {
 	return addrs, nil
 }
 
-// unreserveTx extracts the signers of tx and releases their
-// reserver holds. Returns an error only if signer extraction fails; any
-// error from the reserver itself is swallowed to preserve the prior
-// best-effort cleanup semantics.
+// unreserveTx extracts the signers and fee granter of tx and releases their
+// reserver holds. Returns an error only if signer extraction fails; any error
+// from the reserver itself is swallowed to preserve the prior best-effort
+// cleanup semantics.
 func (m *RecheckMempool) unreserveTx(tx sdk.Tx) error {
 	addrs, err := extractEVMAddresses(m.signerExtractor, tx)
 	if err != nil {
@@ -665,10 +666,51 @@ func extractEVMAddresses(extractor sdkmempool.SignerExtractionAdapter, tx sdk.Tx
 		return nil, err
 	}
 
-	addrs := make([]common.Address, len(signers))
-	for i, s := range signers {
-		addrs[i] = common.BytesToAddress(s.Signer)
+	addrs := make([]common.Address, 0, len(signers)+1)
+	seen := make(map[common.Address]struct{}, len(signers)+1)
+	for _, s := range signers {
+		addr := common.BytesToAddress(s.Signer)
+		if _, ok := seen[addr]; ok {
+			continue
+		}
+		seen[addr] = struct{}{}
+		addrs = append(addrs, addr)
+	}
+
+	// The fee granter, when set, is the account the tx's fees are deducted
+	// from at execution time. Reserving only the signers would let a tx whose
+	// fee granter is account A coexist in this pool with an EVM pool tx from
+	// A, even when A's balance cannot cover both fees. An explicit fee payer
+	// must sign the tx, so it is already among the signers.
+	granter, err := feeGranter(tx)
+	if err != nil {
+		return nil, err
+	}
+	if len(granter) > 0 {
+		addr := common.BytesToAddress(granter)
+		if _, ok := seen[addr]; !ok {
+			addrs = append(addrs, addr)
+		}
 	}
 
 	return addrs, nil
+}
+
+// feeGranter returns the fee granter of tx, if any. The SDK's FeeGranter
+// accessor panics when the granter address cannot be decoded, which a tx can
+// still carry after binary decoding, so the panic is converted into an error
+// here rather than escaping the per-tx insert path.
+func feeGranter(tx sdk.Tx) (granter []byte, err error) {
+	feeTx, ok := tx.(sdk.FeeTx)
+	if !ok {
+		return nil, nil
+	}
+
+	defer func() {
+		if r := recover(); r != nil {
+			granter, err = nil, fmt.Errorf("invalid fee granter: %v", r)
+		}
+	}()
+
+	return feeTx.FeeGranter(), nil
 }
