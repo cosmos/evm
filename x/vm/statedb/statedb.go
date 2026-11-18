@@ -77,8 +77,9 @@ type StateDB struct {
 	// Per-transaction access list
 	accessList *accessList
 
-	// The count of calls to precompiles
-	precompileCallsCounter uint64
+	// The precompile call limit shared with the top-level StateDB and every
+	// StateDB nested in its precompile calls
+	precompileScope precompileCallScope
 
 	// processedEventsCount tracks how many events have been
 	// processed by BalanceHandler. Events are processed sequentially starting
@@ -92,6 +93,18 @@ type StateDB struct {
 	// it (e.g. SELFDESTRUCT), so this is the value to burn from the total
 	// supply on the final Commit.
 	destroyedBalance *big.Int
+}
+
+// precompileCallScopeKey is the sdk.Context value key of the
+// precompileCallScope of the StateDB that owns the context.
+type precompileCallScopeKey struct{}
+
+// precompileCallScope tracks the precompile calls of a top-level StateDB
+// and every StateDB nested in its precompile calls.
+type precompileCallScope struct {
+	// calls is the number of precompile calls, shared by the top-level
+	// StateDB and every StateDB nested in it.
+	calls *uint64
 }
 
 // supplyKeeper is implemented by keepers that hold the EVM coin in x/bank. It
@@ -202,7 +215,20 @@ func (s *StateDB) Finalise(deleteEmptyObjects bool) {
 
 // New creates a new state from a given trie.
 func New(ctx sdk.Context, keeper Keeper, txConfig TxConfig) *StateDB {
+	// A StateDB created from the context of another StateDB (e.g. by a
+	// precompile call) shares its precompile call counter, so the limit
+	// applies to a top-level StateDB and every StateDB nested in its precompile
+	// calls. A context that carries no scope starts a new top-level counter.
+	scope := precompileCallScope{calls: new(uint64)}
+	if ctx.Context() != nil {
+		if parent, ok := ctx.Value(precompileCallScopeKey{}).(precompileCallScope); ok {
+			scope = parent
+		}
+		ctx = ctx.WithValue(precompileCallScopeKey{}, scope)
+	}
+
 	return &StateDB{
+		precompileScope:      scope,
 		keeper:               keeper,
 		ctx:                  ctx,
 		stateObjects:         make(map[common.Address]*stateObject),
@@ -480,7 +506,10 @@ func (s *StateDB) AddPrecompileFn(snapshot int) error {
 
 	// Reject before mutating the counter so that rejected calls cannot
 	// advance (and eventually wrap) it back into the accepted range.
-	if s.precompileCallsCounter >= types.MaxPrecompileCalls {
+	if s.precompileScope.calls == nil {
+		s.precompileScope.calls = new(uint64)
+	}
+	if *s.precompileScope.calls >= types.MaxPrecompileCalls {
 		return fmt.Errorf("max calls to precompiles (%d) reached", types.MaxPrecompileCalls)
 	}
 
@@ -489,7 +518,7 @@ func (s *StateDB) AddPrecompileFn(snapshot int) error {
 		prevEvents:              prevEvents,
 		prevProcessedEventCount: s.processedEventsCount,
 	})
-	s.precompileCallsCounter++
+	*s.precompileScope.calls++
 	return nil
 }
 
