@@ -11,6 +11,7 @@
 ### FEATURES
 
 ### BUG FIXES
+- [GHSA-qcm4-6mc8-8gwc](https://github.com/cosmos/evm/security/advisories/GHSA-qcm4-6mc8-8gwc) (state-breaking) Charge the SDK gas consumed by a stateful precompile's native action even when the action fails, so a reverting precompile call (for example an ICS20 transfer whose ERC20 conversion runs nested EVM calls) can no longer return its unused gas to the caller after doing unpaid work. Share the precompile call limit between a top-level StateDB and every StateDB nested in its precompile calls.
 - [GHSA-r4w8-cwq3-38v3](https://github.com/cosmos/evm/security/advisories/GHSA-r4w8-cwq3-38v3) (state-breaking) Require gov precompile `submitProposal` messages to be in the codec's canonical JSON form, rejecting messages that set more than one member of a protobuf oneof and could be decoded differently across validators.
 
 - [GHSA-g43m-jhw6-7whg](https://github.com/cosmos/evm/security/advisories/GHSA-g43m-jhw6-7whg) (state-breaking) Enforce the ibc-go v2 relayer allowlist (`AllowedRelayers`) in the ICS02 precompile's `updateClient`, mirroring the SDK `MsgUpdateClient` msg-server check, so a caller that is not on a client's allowlist can no longer advance or freeze the client through the precompile.
