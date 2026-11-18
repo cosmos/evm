@@ -90,6 +90,7 @@ Follow the [migration document](docs/migrations/v0.6.x_to_v0.7.0.md) for upgrade
 
 ### BUG FIXES
 
+- [GHSA-24g9-c87x-5662](https://github.com/cosmos/evm/security/advisories/GHSA-24g9-c87x-5662) Decode the stored validator operator address with the staking keeper's address codec (instead of the bech32-only global decoder) when deriving `block.coinbase`, in the distribution precompile's `claimRewards`, in the staking precompile's validator queries, and in `evmd`'s zero-height export, so a validator registered with a hex operator address no longer makes every EVM transaction in its blocks fail after the ante fee was charged.
 - [\#1047](https://github.com/cosmos/evm/pull/1047) Resolve EthTxIndex -1 sentinel before uint cast in ReceiptsFromCometBlock, preventing transactionIndex overflow to MaxUint64.
 - [\#965](https://github.com/cosmos/evm/pull/965) Fix gas double charging on EVM calls in IBCOnTimeoutPacketCallback.
 - [\#869](https://github.com/cosmos/evm/pull/869) Fix erc20 IBC callbacks to check for native token transfer before parsing recipient.
