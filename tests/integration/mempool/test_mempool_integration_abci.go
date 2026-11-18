@@ -1,6 +1,7 @@
 package mempool
 
 import (
+	"context"
 	"encoding/hex"
 	"math/big"
 	"time"
@@ -16,6 +17,7 @@ import (
 
 	sdkmath "cosmossdk.io/math"
 
+	"github.com/cosmos/cosmos-sdk/baseapp"
 	"github.com/cosmos/cosmos-sdk/client"
 	cryptotypes "github.com/cosmos/cosmos-sdk/crypto/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -372,6 +374,60 @@ func (s *IntegrationTestSuite) TestCommittedTimeoutTxKeepsSuccessorProposable() 
 
 	proposed := s.proposeAndCommitNextBlock()
 	s.Require().Equal(map[string]bool{s.getTxHash(successorTx): true}, proposed)
+}
+
+// zeroMsgTxPool serves a zero-message tx ahead of the app mempool's txs and
+// records the txs PrepareProposal removes before forwarding the removal to
+// the app mempool.
+type zeroMsgTxPool struct {
+	mempool.ExtMempool
+	zeroMsgTx sdk.Tx
+	removed   []sdk.Tx
+}
+
+func (p *zeroMsgTxPool) SelectBy(ctx context.Context, txs [][]byte, callback func(sdk.Tx) bool) {
+	if !callback(p.zeroMsgTx) {
+		return
+	}
+	p.ExtMempool.SelectBy(ctx, txs, callback)
+}
+
+func (p *zeroMsgTxPool) RemoveWithReason(ctx context.Context, tx sdk.Tx, reason mempool.RemoveReason) error {
+	p.removed = append(p.removed, tx)
+	return p.ExtMempool.RemoveWithReason(ctx, tx, reason)
+}
+
+// TestPrepareProposalDropsZeroMessageTx asserts that the default
+// PrepareProposal handler with the BaseApp verifier drops a zero-message tx
+// served by the mempool and removes it without error, instead of failing and
+// letting BaseApp fall back to the unfiltered request txs.
+func (s *IntegrationTestSuite) TestPrepareProposalDropsZeroMessageTx() {
+	s.TearDownTest()
+	s.SetupTest()
+
+	ctx := s.network.GetContext()
+	req := &abci.RequestPrepareProposal{
+		MaxTxBytes: 1_000_000,
+		Height:     ctx.BlockHeight() + 1,
+		Time:       ctx.BlockTime().Add(time.Second),
+	}
+	// run the app's PrepareProposal on the empty mempool first so BaseApp
+	// sets up the PrepareProposal state the verifier executes txs against
+	_, err := s.network.App.PrepareProposal(req)
+	s.Require().NoError(err)
+
+	validTx := s.createCosmosSendTx(s.keyring.GetKey(0), big.NewInt(1000000000))
+	s.Require().NoError(s.insertTx(validTx))
+
+	zeroMsgTx := s.network.App.GetTxConfig().NewTxBuilder().GetTx()
+	pool := &zeroMsgTxPool{ExtMempool: s.network.App.GetMempool(), zeroMsgTx: zeroMsgTx}
+	handler := baseapp.NewDefaultProposalHandler(pool, s.network.App.GetBaseApp()).PrepareProposalHandler()
+
+	res, err := handler(ctx.WithBlockHeight(req.Height).WithBlockTime(req.Time), req)
+	s.Require().NoError(err)
+	s.Require().Len(res.Txs, 1)
+	s.Require().Equal(s.getTxHash(validTx), hex.EncodeToString(tmhash.Sum(res.Txs[0])))
+	s.Require().Equal([]sdk.Tx{zeroMsgTx}, pool.removed)
 }
 
 // TestNonceGappedEVMTransactionsWithABCIMethodCalls tests the behavior of nonce-gapped EVM transactions

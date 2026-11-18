@@ -30,6 +30,7 @@ import (
 	"github.com/cosmos/evm/mempool/txpool/legacypool"
 	"github.com/cosmos/evm/testutil/constants"
 	evmtestutiltx "github.com/cosmos/evm/testutil/tx"
+	erc20types "github.com/cosmos/evm/x/erc20/types"
 	"github.com/cosmos/evm/x/vm/statedb"
 	vmtypes "github.com/cosmos/evm/x/vm/types"
 
@@ -669,6 +670,79 @@ func TestMempool_InsertSynchronous(t *testing.T) {
 	// The synchronous Insert should return the error from the tx pool
 	require.Error(t, err, "Insert should return error when tx pool rejects transaction")
 	require.Contains(t, err.Error(), "insufficient funds", "error should indicate insufficient funds")
+}
+
+func TestMempool_InsertRejectsZeroMessageTx(t *testing.T) {
+	mp, s := setupMempoolWithAccounts(t, 1)
+	txConfig := s.txConfig
+
+	// create a cosmos tx with no messages
+	txBuilder := txConfig.NewTxBuilder()
+
+	err := txBuilder.SetSignatures(signingtypes.SignatureV2{
+		PubKey: secp256k1.GenPrivKey().PubKey(),
+		Data: &signingtypes.SingleSignatureData{
+			SignMode:  signingtypes.SignMode_SIGN_MODE_DIRECT,
+			Signature: []byte("signature"),
+		},
+		Sequence: 0,
+	})
+	require.NoError(t, err)
+
+	zeroMsgTx := txBuilder.GetTx()
+	require.Empty(t, zeroMsgTx.GetMsgs(), "transaction should have no messages")
+
+	storeKey := storetypes.NewKVStoreKey("test")
+	transientKey := storetypes.NewTransientStoreKey("transient_test")
+	ctx := testutil.DefaultContext(storeKey, transientKey)
+
+	err = mp.Insert(ctx, zeroMsgTx)
+	require.ErrorIs(t, err, mempool.ErrNoMessages)
+	require.Equal(t, 0, mp.CountTx(), "expected no txs to be in the mempool")
+
+	txs, err := mp.ReapNewValidTxs(0, 0)
+	require.NoError(t, err)
+	require.Len(t, txs, 0, "expected no txs to be reaped")
+}
+
+func TestMempool_InsertRejectsInvalidBasicMsgTx(t *testing.T) {
+	mp, s := setupMempoolWithAccounts(t, 1)
+	txConfig := s.txConfig
+
+	// create a cosmos tx with a message that fails ValidateBasic (zero amount)
+	txBuilder := txConfig.NewTxBuilder()
+
+	err := txBuilder.SetMsgs(&erc20types.MsgConvertCoin{
+		Coin:     sdk.NewInt64Coin("stake", 0),
+		Receiver: common.HexToAddress("0x1").Hex(),
+		Sender:   sdk.AccAddress([]byte("sender")).String(),
+	})
+	require.NoError(t, err)
+
+	err = txBuilder.SetSignatures(signingtypes.SignatureV2{
+		PubKey: secp256k1.GenPrivKey().PubKey(),
+		Data: &signingtypes.SingleSignatureData{
+			SignMode:  signingtypes.SignMode_SIGN_MODE_DIRECT,
+			Signature: []byte("signature"),
+		},
+		Sequence: 0,
+	})
+	require.NoError(t, err)
+
+	invalidMsgTx := txBuilder.GetTx()
+	require.Error(t, mempool.ValidateBasicTxMsgs(invalidMsgTx))
+
+	storeKey := storetypes.NewKVStoreKey("test")
+	transientKey := storetypes.NewTransientStoreKey("transient_test")
+	ctx := testutil.DefaultContext(storeKey, transientKey)
+
+	err = mp.Insert(ctx, invalidMsgTx)
+	require.ErrorContains(t, err, "cannot mint a non-positive amount")
+	require.Equal(t, 0, mp.CountTx(), "expected no txs to be in the mempool")
+
+	txs, err := mp.ReapNewValidTxs(0, 0)
+	require.NoError(t, err)
+	require.Len(t, txs, 0, "expected no txs to be reaped")
 }
 
 func TestMempool_InsertMultiMsgEthereumTx(t *testing.T) {
