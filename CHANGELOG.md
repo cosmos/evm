@@ -11,6 +11,7 @@
 
 ### API-BREAKING
 
+- [\#1357](https://github.com/cosmos/evm/pull/1357) Add `IsDenomRegistered` to the `ERC20Keeper` interface; custom keeper implementations supplied by applications must now implement this method.
 - [\#1146](https://github.com/cosmos/evm/pull/1146) Remove `EndBlocker` based mempool updates, use `PrepareCheckStater` instead.
 - Remove the RIP-7212 `precompiles/p256` precompile, `crypto/secp256r1`, `StaticPrecompiles.WithP256Precompile` and `P256PrecompileAddress` in favor of go-ethereum's Osaka `P256VERIFY` precompile at the same address, and rename `StaticPrecompiles.WithPraguePrecompiles` to `WithOsakaPrecompiles`. Existing `0x100` entries in `ActiveStaticPrecompiles` remain valid and need no migration.
 
@@ -71,6 +72,7 @@
 - [GHSA-8cxx-vw6q-h8r8](https://github.com/cosmos/evm/security/advisories/GHSA-8cxx-vw6q-h8r8) Recover panics in the recheck mempool's ante handler calls so a pooled transaction that panics during CheckTx/ReCheck is rejected or dropped instead of crashing the node.
 - [GHSA-wprr-wxv3-pj87](https://github.com/cosmos/evm/security/advisories/GHSA-wprr-wxv3-pj87) Cap `eth_getProof` at 1024 storage keys and honor request cancellation between storage proof queries, preventing unauthenticated memory-exhaustion of the node.
 - [GHSA-8jm6-pcc3-chx9](https://github.com/cosmos/evm/security/advisories/GHSA-8jm6-pcc3-chx9) (state-breaking) Reject precompile inputs whose decoded ABI representation exceeds the encoded input size before unpacking, so repeated tuple offsets aliasing one dynamic tail can no longer expand a small transaction into an unbounded amount of retained Go memory during block execution.
+- [\#1357](https://github.com/cosmos/evm/pull/1357) (state-breaking) Exclude denominations without a registered ERC-20 token pair from the bank precompile's `balances` and `totalSupply` results, aligning their output with `supplyOf` for unregistered IBC vouchers.
 - [\#1316](https://github.com/cosmos/evm/pull/1316) Set the fee recipient module when building the ante handler so a restarted node doesn't panic on its first EVM tx before any Cosmos tx has run.
 - [\#1302](https://github.com/cosmos/evm/pull/1302) Stop leaking the `eth_feeHistory` block fetcher goroutines when more than one fetch of a batch fails.
 - [GHSA-2999-w3cc-ccf6](https://github.com/cosmos/evm/security/advisories/GHSA-2999-w3cc-ccf6) Disable caller-supplied JavaScript tracer code in trace queries by default, including for `muxTracer` children. Operators can re-enable it with the new `json-rpc.enable-custom-js-tracers` app config option. The trace timeout is now parsed, and required to be positive, before any tracer is constructed.
