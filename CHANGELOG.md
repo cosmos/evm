@@ -6,6 +6,8 @@
 
 ### API-BREAKING
 
+- Remove the RIP-7212 `precompiles/p256` precompile, `crypto/secp256r1`, `StaticPrecompiles.WithP256Precompile` and `P256PrecompileAddress` in favour of go-ethereum's Osaka `P256VERIFY` precompile at the same address, and rename `StaticPrecompiles.WithPraguePrecompiles` to `WithOsakaPrecompiles`. Existing `0x100` entries in `ActiveStaticPrecompiles` remain valid and need no migration.
+
 ### IMPROVEMENTS
 
 ### FEATURES
@@ -35,6 +37,8 @@
 - [GHSA-9mxw-68w9-5fxv](https://github.com/cosmos/evm/security/advisories/GHSA-9mxw-68w9-5fxv) (state-breaking) Reject EIP-712 payloads containing more than 32 messages before conversion, since the superlinear cost of converting large payloads lets a single default-size transaction burn minutes of CPU in signature verification.
 - [GHSA-m8j9-7x4m-73vw](https://github.com/cosmos/evm/security/advisories/GHSA-m8j9-7x4m-73vw) (state-breaking) Refuse EVM account and balance writes to any module account address regardless of amount, and check the reservation before persisting the account, so a reserved-but-never-materialised module address cannot be squatted by a plain `BaseAccount`.
 - [GHSA-792f-p698-4rg8](https://github.com/cosmos/evm/security/advisories/GHSA-792f-p698-4rg8) (state-breaking) Skip bank balance events with addresses that are not exactly 20 bytes when mirroring precompile balance changes into the EVM StateDB, preventing long Cosmos addresses from crediting or debiting the 20-byte account sharing their suffix.
+- (state-breaking) Use the Osaka precompile set: MODEXP enforces the EIP-7823 input bound and EIP-7883 pricing, and `P256VERIFY` (EIP-7951) is always available at `0x100` for 6900 gas, including after calls to other precompiles.
+- Apply the EIP-7825 transaction gas limit cap in mempool validation.
 
 ## v0.7.4
 
