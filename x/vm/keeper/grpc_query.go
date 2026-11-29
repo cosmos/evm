@@ -268,6 +268,12 @@ func (k Keeper) EthCall(c context.Context, req *types.EthCallRequest) (_ *types.
 		}
 	}
 
+	// Use the same zero KV gas configs as deliverTx. Otherwise store reads and
+	// writes made for the call (e.g. FlushToCacheCtx) are charged to the context
+	// gas meter, and native precompiles count that gas against the call's gas
+	// limit, so eth_call over-reports gas for precompile calls.
+	ctx = evmante.BuildEvmExecutionCtx(ctx)
+
 	var args types.TransactionArgs
 	err = json.Unmarshal(req.Args, &args)
 	if err != nil {
