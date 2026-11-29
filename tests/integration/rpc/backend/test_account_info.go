@@ -12,6 +12,7 @@ import (
 	"github.com/cometbft/cometbft/libs/bytes"
 	cmtrpcclient "github.com/cometbft/cometbft/rpc/client"
 	cmtrpctypes "github.com/cometbft/cometbft/rpc/core/types"
+	cmttypes "github.com/cometbft/cometbft/types"
 
 	"github.com/cosmos/evm/rpc/backend/mocks"
 	rpctypes "github.com/cosmos/evm/rpc/types"
@@ -272,8 +273,14 @@ func (s *TestSuite) TestGetProof() {
 				height := int64(4)
 				// Context is now passed to methods directly, not stored in backend
 				client := s.backend.ClientCtx.Client.(*mocks.Client)
-				RegisterHeader(client, &height, nil)
 				queryClient := s.backend.QueryClient.QueryClient.(*mocks.EVMQueryClient)
+				var header metadata.MD
+				RegisterParams(queryClient, &header, height)
+				// Block 0 is resolved to the latest height; only that header is available.
+				block := cmttypes.MakeBlock(height, []cmttypes.Tx{nil}, nil, nil)
+				client.EXPECT().Header(mock.Anything, mock.MatchedBy(func(h *int64) bool {
+					return h != nil && *h == height
+				})).Return(&cmtrpctypes.ResultHeader{Header: &block.Header}, nil)
 				RegisterAccount(queryClient, addr, height)
 
 				// Use the IAVL height if a valid CometBFT height is passed in.
