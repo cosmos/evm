@@ -12,6 +12,8 @@
 
 ### BUG FIXES
 
+- [\#1379](https://github.com/cosmos/evm/pull/1379) Zero the KV gas configs in `eth_call`, as deliverTx and `eth_estimateGas` do, so calls to native precompiles no longer run out of gas at a gas limit that succeeds on chain.
+
 ## v0.8.0
 
 Follow the [migration document](docs/migrations/v0.7.x_to_v0.8.0.md) for upgrade instructions.
