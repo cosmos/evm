@@ -1,6 +1,7 @@
 package ics20
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
@@ -8,6 +9,7 @@ import (
 
 	transfertypes "github.com/cosmos/ibc-go/v11/modules/apps/transfer/types"
 
+	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 )
 
@@ -59,12 +61,34 @@ func (p Precompile) Denoms(
 		return nil, err
 	}
 
-	res, err := p.transferKeeper.Denoms(ctx, req)
+	res, err := p.queryDenoms(ctx, req)
 	if err != nil {
 		return nil, err
 	}
 
 	return method.Outputs.Pack(res.Denoms, res.Pagination)
+}
+
+// queryDenoms calls the transfer keeper Denoms query and returns a panic
+// raised during the query as an error, so the precompile call reverts instead
+// of failing the whole transaction. For example, query.Paginate panics on a
+// reverse page request whose key is the last key in the store. Out of gas
+// panics are re-raised so that HandleGasError handles them.
+func (p Precompile) queryDenoms(
+	ctx sdk.Context,
+	req *transfertypes.QueryDenomsRequest,
+) (res *transfertypes.QueryDenomsResponse, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			if _, ok := r.(storetypes.ErrorOutOfGas); ok {
+				panic(r)
+			}
+			res = nil
+			err = fmt.Errorf(ErrQueryDenoms, r)
+		}
+	}()
+
+	return p.transferKeeper.Denoms(ctx, req)
 }
 
 // DenomHash returns the denom hash (in hex format) of the denomination information.

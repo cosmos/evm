@@ -23,6 +23,7 @@ func (s *PrecompileTestSuite) TestDenoms() {
 	for _, tc := range []struct {
 		name        string
 		args        []interface{}
+		getArgs     func(ctx sdk.Context) []interface{}
 		malleate    func(ctx sdk.Context)
 		expErr      bool
 		errContains string
@@ -52,6 +53,25 @@ func (s *PrecompileTestSuite) TestDenoms() {
 			},
 			expDenom: denom,
 		},
+		{
+			name: "fail - reverse pagination from the last key",
+			malleate: func(ctx sdk.Context) {
+				evmApp := s.chainA.App.(evm.EvmApp)
+				keeper := evmApp.GetTransferKeeper()
+				keeper.SetDenom(ctx, denom)
+			},
+			// query.Paginate panics on a reverse page request whose key is
+			// the last key in the store.
+			getArgs: func(ctx sdk.Context) []interface{} {
+				evmApp := s.chainA.App.(evm.EvmApp)
+				denoms := evmApp.GetTransferKeeper().GetAllDenoms(ctx)
+				s.Require().NotEmpty(denoms)
+				lastKey := denoms[len(denoms)-1].Hash()
+				return []interface{}{query.PageRequest{Key: lastKey, Limit: 10, Reverse: true}}
+			},
+			expErr:      true,
+			errContains: "failed to query denoms",
+		},
 	} {
 		s.Run(tc.name, func() {
 			s.SetupTest()
@@ -59,7 +79,11 @@ func (s *PrecompileTestSuite) TestDenoms() {
 			if tc.malleate != nil {
 				tc.malleate(ctx)
 			}
-			bz, err := s.chainAPrecompile.Denoms(ctx, nil, &method, tc.args)
+			args := tc.args
+			if tc.getArgs != nil {
+				args = tc.getArgs(ctx)
+			}
+			bz, err := s.chainAPrecompile.Denoms(ctx, nil, &method, args)
 
 			if tc.expErr {
 				s.Require().Error(err)
