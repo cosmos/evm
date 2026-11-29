@@ -18,6 +18,7 @@ import (
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
+	bankprecompile "github.com/cosmos/evm/precompiles/bank"
 	"github.com/cosmos/evm/server/config"
 	testconstants "github.com/cosmos/evm/testutil/constants"
 	"github.com/cosmos/evm/testutil/integration/evm/factory"
@@ -2209,6 +2210,61 @@ func (s *KeeperTestSuite) TestEthCall() {
 			s.Require().NoError(err)
 		})
 	}
+}
+
+// TestEthCallGasMatchesDeliverTxForNativePrecompile checks that EthCall
+// accepts the gas returned by EstimateGas for a call to a native precompile
+// and reports the same gas as deliverTx. deliverTx and EstimateGas run the
+// EVM with zero KV gas configs (see BuildEvmExecutionCtx), so EthCall must do
+// the same or the precompile runs out of gas.
+func (s *KeeperTestSuite) TestEthCallGasMatchesDeliverTxForNativePrecompile() {
+	s.SetupTest()
+
+	sender := s.Keyring.GetKey(0)
+	to := common.HexToAddress(types.BankPrecompileAddress)
+	input, err := bankprecompile.ABI.Pack(bankprecompile.BalancesMethod, sender.Addr)
+	s.Require().NoError(err)
+
+	estimateArgs, err := json.Marshal(&types.TransactionArgs{
+		From:  &sender.Addr,
+		To:    &to,
+		Input: (*hexutil.Bytes)(&input),
+	})
+	s.Require().NoError(err)
+	// Use a fresh query context, as the gRPC server does for eth_call.
+	evmKeeper := s.Network.App.GetEVMKeeper()
+	estimateRes, err := evmKeeper.EstimateGas(s.Network.GetQueryContext(), &types.EthCallRequest{
+		Args:   estimateArgs,
+		GasCap: config.DefaultGasCap,
+	})
+	s.Require().NoError(err)
+
+	gas := hexutil.Uint64(estimateRes.Gas)
+	callArgs, err := json.Marshal(&types.TransactionArgs{
+		From:  &sender.Addr,
+		To:    &to,
+		Input: (*hexutil.Bytes)(&input),
+		Gas:   &gas,
+	})
+	s.Require().NoError(err)
+	callRes, err := evmKeeper.EthCall(s.Network.GetQueryContext(), &types.EthCallRequest{
+		Args:   callArgs,
+		GasCap: config.DefaultGasCap,
+	})
+	s.Require().NoError(err)
+	s.Require().Empty(callRes.VmError)
+
+	txRes, err := s.Factory.ExecuteEthTx(sender.Priv, types.EvmTxArgs{
+		To:       &to,
+		GasLimit: estimateRes.Gas,
+		Input:    input,
+	})
+	s.Require().NoError(err)
+	deliverRes, err := types.DecodeTxResponse(txRes.Data)
+	s.Require().NoError(err)
+	s.Require().Empty(deliverRes.VmError)
+
+	s.Require().Equal(deliverRes.GasUsed, callRes.GasUsed)
 }
 
 func (s *KeeperTestSuite) TestBalance() {
