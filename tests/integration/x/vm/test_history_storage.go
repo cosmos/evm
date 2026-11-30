@@ -177,8 +177,8 @@ func (s *KeeperTestSuite) TestTraceBlockStoresParentHash() {
 	s.Require().Equal(common.Hash{}, s.historyContractGet(blockCtx(ctx, parent+1), parent))
 
 	traced := parent + 1
-	_, err := k.TraceBlock(ctx.WithBlockHeight(int64(parent)), &types.QueryTraceBlockRequest{ //nolint:gosec // G115
-		BlockNumber: int64(traced), //nolint:gosec // G115
+	_, err := k.TraceBlock(ctx.WithBlockHeight(int64(parent)), &types.QueryTraceBlockRequest{
+		BlockNumber: int64(traced),
 		BlockHash:   hex.EncodeToString(blockHashAt(traced).Bytes()),
 		BlockTime:   ctx.BlockTime(),
 		BlockMaxGas: ctx.ConsensusParams().Block.MaxGas,
