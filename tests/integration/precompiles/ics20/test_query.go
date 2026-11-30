@@ -17,17 +17,19 @@ import (
 
 func (s *PrecompileTestSuite) TestDenoms() {
 	method := s.chainAPrecompile.Methods[ics20.DenomsMethod]
+	gas := uint64(100000)
 
 	denom := precompiletestutil.UosmoDenom
 
 	for _, tc := range []struct {
-		name        string
-		args        []interface{}
-		getArgs     func(ctx sdk.Context) []interface{}
-		malleate    func(ctx sdk.Context)
-		expErr      bool
-		errContains string
-		expDenom    transfertypes.Denom
+		name          string
+		args          []interface{}
+		getArgs       func(ctx sdk.Context) []interface{}
+		malleate      func(ctx sdk.Context)
+		expErr        bool
+		errContains   string
+		expGasCharged bool
+		expDenom      transfertypes.Denom
 	}{
 		{
 			name:        "fail - invalid number of arguments",
@@ -69,8 +71,9 @@ func (s *PrecompileTestSuite) TestDenoms() {
 				lastKey := denoms[len(denoms)-1].Hash()
 				return []interface{}{query.PageRequest{Key: lastKey, Limit: 10, Reverse: true}}
 			},
-			expErr:      true,
-			errContains: "failed to query denoms",
+			expErr:        true,
+			errContains:   "failed to query denoms",
+			expGasCharged: true,
 		},
 	} {
 		s.Run(tc.name, func() {
@@ -83,11 +86,21 @@ func (s *PrecompileTestSuite) TestDenoms() {
 			if tc.getArgs != nil {
 				args = tc.getArgs(ctx)
 			}
-			bz, err := s.chainAPrecompile.Denoms(ctx, nil, &method, args)
+			caller := common.BytesToAddress(s.chainA.SenderAccount.GetAddress().Bytes())
+			contract, ctx := precompiletestutil.NewPrecompileContract(s.T(), ctx, caller, s.chainAPrecompile.Address(), gas)
+
+			bz, err := s.chainAPrecompile.Denoms(ctx, contract, &method, args)
 
 			if tc.expErr {
 				s.Require().Error(err)
 				s.Require().Contains(err.Error(), tc.errContains)
+				if tc.expGasCharged {
+					// the store reads made before the recovered panic are
+					// charged to the contract
+					usedGas := ctx.GasMeter().GasConsumed()
+					s.Require().NotZero(usedGas)
+					s.Require().Equal(gas-usedGas, contract.Gas)
+				}
 			} else {
 				s.Require().NoError(err)
 				var out ics20.DenomsResponse

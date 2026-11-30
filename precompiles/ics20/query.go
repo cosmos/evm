@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
+	"github.com/ethereum/go-ethereum/core/tracing"
 	"github.com/ethereum/go-ethereum/core/vm"
 
 	transfertypes "github.com/cosmos/ibc-go/v11/modules/apps/transfer/types"
@@ -52,7 +53,7 @@ func (p Precompile) Denom(
 // Denoms returns the requested denomination information.
 func (p Precompile) Denoms(
 	ctx sdk.Context,
-	_ *vm.Contract,
+	contract *vm.Contract,
 	method *abi.Method,
 	args []interface{},
 ) ([]byte, error) {
@@ -61,7 +62,7 @@ func (p Precompile) Denoms(
 		return nil, err
 	}
 
-	res, err := p.queryDenoms(ctx, req)
+	res, err := p.queryDenoms(ctx, contract, req)
 	if err != nil {
 		return nil, err
 	}
@@ -74,16 +75,27 @@ func (p Precompile) Denoms(
 // of failing the whole transaction. For example, query.Paginate panics on a
 // reverse page request whose key is the last key in the store. Out of gas
 // panics are re-raised so that HandleGasError handles them.
+//
+// RunNativeAction only charges the gas consumed by the native action when the
+// action succeeds, so the gas consumed by the store reads before the panic is
+// charged to the contract here.
 func (p Precompile) queryDenoms(
 	ctx sdk.Context,
+	contract *vm.Contract,
 	req *transfertypes.QueryDenomsRequest,
 ) (res *transfertypes.QueryDenomsResponse, err error) {
+	gasBefore := ctx.GasMeter().GasConsumed()
 	defer func() {
 		if r := recover(); r != nil {
 			if _, ok := r.(storetypes.ErrorOutOfGas); ok {
 				panic(r)
 			}
 			res = nil
+			usedGas := ctx.GasMeter().GasConsumed() - gasBefore
+			if !contract.UseGas(usedGas, nil, tracing.GasChangeCallFailedExecution) {
+				err = vm.ErrOutOfGas
+				return
+			}
 			err = fmt.Errorf(ErrQueryDenoms, r)
 		}
 	}()
