@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/vm"
 
 	"github.com/cosmos/evm"
 	cmn "github.com/cosmos/evm/precompiles/common"
@@ -11,6 +12,7 @@ import (
 	precompiletestutil "github.com/cosmos/evm/precompiles/testutil"
 	transfertypes "github.com/cosmos/ibc-go/v11/modules/apps/transfer/types"
 
+	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/types/query"
 )
@@ -21,15 +23,36 @@ func (s *PrecompileTestSuite) TestDenoms() {
 
 	denom := precompiletestutil.UosmoDenom
 
+	setDenom := func(ctx sdk.Context) {
+		evmApp := s.chainA.App.(evm.EvmApp)
+		keeper := evmApp.GetTransferKeeper()
+		keeper.SetDenom(ctx, denom)
+	}
+	// query.Paginate panics on a reverse page request whose key is the last
+	// key in the store.
+	reverseFromLastKey := func(ctx sdk.Context) []interface{} {
+		evmApp := s.chainA.App.(evm.EvmApp)
+		denoms := evmApp.GetTransferKeeper().GetAllDenoms(ctx)
+		s.Require().NotEmpty(denoms)
+		lastKey := denoms[len(denoms)-1].Hash()
+		return []interface{}{query.PageRequest{Key: lastKey, Limit: 10, Reverse: true}}
+	}
+
 	for _, tc := range []struct {
-		name          string
-		args          []interface{}
-		getArgs       func(ctx sdk.Context) []interface{}
-		malleate      func(ctx sdk.Context)
-		expErr        bool
-		errContains   string
-		expGasCharged bool
-		expDenom      transfertypes.Denom
+		name     string
+		args     []interface{}
+		getArgs  func(ctx sdk.Context) []interface{}
+		malleate func(ctx sdk.Context)
+		// contractGas overrides the gas given to the contract, if set
+		contractGas uint64
+		// gasMeterLimit replaces the infinite gas meter of the context with
+		// a limited one, if set
+		gasMeterLimit    uint64
+		expErr           bool
+		errContains      string
+		expGasCharged    bool
+		expOutOfGasPanic bool
+		expDenom         transfertypes.Denom
 	}{
 		{
 			name:        "fail - invalid number of arguments",
@@ -56,24 +79,31 @@ func (s *PrecompileTestSuite) TestDenoms() {
 			expDenom: denom,
 		},
 		{
-			name: "fail - reverse pagination from the last key",
-			malleate: func(ctx sdk.Context) {
-				evmApp := s.chainA.App.(evm.EvmApp)
-				keeper := evmApp.GetTransferKeeper()
-				keeper.SetDenom(ctx, denom)
-			},
-			// query.Paginate panics on a reverse page request whose key is
-			// the last key in the store.
-			getArgs: func(ctx sdk.Context) []interface{} {
-				evmApp := s.chainA.App.(evm.EvmApp)
-				denoms := evmApp.GetTransferKeeper().GetAllDenoms(ctx)
-				s.Require().NotEmpty(denoms)
-				lastKey := denoms[len(denoms)-1].Hash()
-				return []interface{}{query.PageRequest{Key: lastKey, Limit: 10, Reverse: true}}
-			},
+			name:          "fail - reverse pagination from the last key",
+			malleate:      setDenom,
+			getArgs:       reverseFromLastKey,
 			expErr:        true,
 			errContains:   "failed to query denoms",
 			expGasCharged: true,
+		},
+		{
+			// the contract cannot pay for the store reads made before the
+			// recovered panic
+			name:        "fail - reverse pagination from the last key with insufficient contract gas",
+			malleate:    setDenom,
+			getArgs:     reverseFromLastKey,
+			contractGas: 1,
+			expErr:      true,
+			errContains: vm.ErrOutOfGas.Error(),
+		},
+		{
+			// an out of gas panic from the store is not recovered as a query
+			// error, it is re-raised for HandleGasError
+			name:             "fail - out of gas panic is re-raised",
+			malleate:         setDenom,
+			getArgs:          reverseFromLastKey,
+			gasMeterLimit:    1,
+			expOutOfGasPanic: true,
 		},
 	} {
 		s.Run(tc.name, func() {
@@ -87,13 +117,36 @@ func (s *PrecompileTestSuite) TestDenoms() {
 				args = tc.getArgs(ctx)
 			}
 			caller := common.BytesToAddress(s.chainA.SenderAccount.GetAddress().Bytes())
-			contract, ctx := precompiletestutil.NewPrecompileContract(s.T(), ctx, caller, s.chainAPrecompile.Address(), gas)
+			contractGas := gas
+			if tc.contractGas != 0 {
+				contractGas = tc.contractGas
+			}
+			contract, ctx := precompiletestutil.NewPrecompileContract(s.T(), ctx, caller, s.chainAPrecompile.Address(), contractGas)
+			if tc.gasMeterLimit != 0 {
+				ctx = ctx.WithGasMeter(storetypes.NewGasMeter(tc.gasMeterLimit))
+			}
+
+			if tc.expOutOfGasPanic {
+				defer func() {
+					r := recover()
+					s.Require().IsType(storetypes.ErrorOutOfGas{}, r)
+					// the gas is left for HandleGasError to charge
+					s.Require().Equal(contractGas, contract.Gas)
+				}()
+				_, _ = s.chainAPrecompile.Denoms(ctx, contract, &method, args)
+				s.Require().FailNow("expected an out of gas panic")
+			}
 
 			bz, err := s.chainAPrecompile.Denoms(ctx, contract, &method, args)
 
 			if tc.expErr {
 				s.Require().Error(err)
 				s.Require().Contains(err.Error(), tc.errContains)
+				if tc.contractGas != 0 {
+					// the contract could not cover the store reads
+					s.Require().ErrorIs(err, vm.ErrOutOfGas)
+					s.Require().Greater(ctx.GasMeter().GasConsumed(), contractGas)
+				}
 				if tc.expGasCharged {
 					// the store reads made before the recovered panic are
 					// charged to the contract
