@@ -4,6 +4,7 @@
 
 ### DEPENDENCIES
 
+- [\#1371](https://github.com/cosmos/evm/pull/1371) Bump `grpc` to `v1.83.2` (GO-2026-6348, GO-2026-6443) and `sonic` to `v1.15.5` for Go 1.27 builds.
 - [\#1345](https://github.com/cosmos/evm/pull/1345) Bump Go to 1.26.10, which adds the `crypto/x509` denylist for the compromised eMudhra intermediate CAs (CVE-2026-111943).
 - [\#1232](https://github.com/cosmos/evm/pull/1232) Bump `ibc-go` to `v11.1.0`.
 - [\#1250](https://github.com/cosmos/evm/pull/1250) Require Node.js `>=22` to compile the Solidity contracts and run the JavaScript test suites (`contracts/`, `tests/contracts/`, `tests/evm-tools-compatibility/*`).
@@ -89,7 +90,7 @@
 - [\#1244](https://github.com/cosmos/evm/pull/1244) Avoid node crash from panics in the mempool insert queue.
 - [\#1348](https://github.com/cosmos/evm/pull/1348) Return an error instead of panicking when the ICS02 `updateClient` precompile receives an empty client message.
 - [\#1350](https://github.com/cosmos/evm/pull/1350) Fix a data race on the latest block height in the EVM JSON-RPC indexer service.
-- [\#1300](https://github.com/cosmos/evm/pull/1300) Include the gas used by the preceding eth txs of the block in `eth_getTransactionReceipt`'s `cumulativeGasUsed`, matching `eth_getBlockReceipts`.
+- [\#1324](https://github.com/cosmos/evm/pull/1324) Retry blocks the EVM JSON-RPC indexer fails to fetch or index instead of skipping them, and resume after a fetch error instead of stopping until restart.
 
 ## v0.6.0
 
