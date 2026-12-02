@@ -432,6 +432,28 @@ func (s *TestSuite) TestTraceBlock() {
 			true,
 		},
 		{
+			"skip transaction that failed to commit StateDB",
+			func() {
+				client := s.backend.ClientCtx.Client.(*mocks.Client)
+				RegisterBlockResultsWithTxs(client, 1, []*abci.ExecTxResult{{
+					Code: 4,
+					Log:  "failed to commit stateDB: failed to set account: insufficient funds",
+				}})
+				RegisterConsensusParams(client, 1)
+				queryClient := s.backend.QueryClient.QueryClient.(*mocks.EVMQueryClient)
+				queryClient.On("TraceBlock", mock.Anything, mock.AnythingOfType("*types.QueryTraceBlockRequest")).
+					Run(func(args mock.Arguments) {
+						s.Require().Empty(args.Get(1).(*evmtypes.QueryTraceBlockRequest).Txs)
+					}).
+					Return(&evmtypes.QueryTraceBlockResponse{Data: []byte(`[]`)}, nil).
+					Once()
+			},
+			[]*evmtypes.TxTraceResult{},
+			&resBlockFilled,
+			&rpctypes.TraceConfig{},
+			true,
+		},
+		{
 			"skip invalid tx result code - transaction failed",
 			func() {
 				client := s.backend.ClientCtx.Client.(*mocks.Client)
