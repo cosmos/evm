@@ -1,11 +1,13 @@
 package backend
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	mock "github.com/stretchr/testify/mock"
+	"google.golang.org/grpc"
 
 	abci "github.com/cometbft/cometbft/abci/types"
 	tmrpctypes "github.com/cometbft/cometbft/rpc/core/types"
@@ -427,6 +429,28 @@ func (s *TestSuite) TestTraceBlock() {
 				RegisterBlockResultsError(client, 1)
 			},
 			nil,
+			&resBlockFilled,
+			&rpctypes.TraceConfig{},
+			true,
+		},
+		{
+			"skip transaction that failed to commit StateDB",
+			func() {
+				client := s.backend.ClientCtx.Client.(*mocks.Client)
+				RegisterBlockResultsWithTxs(client, 1, []*abci.ExecTxResult{{
+					Code: 4,
+					Log:  "failed to commit stateDB: failed to set account: insufficient funds",
+				}})
+				RegisterConsensusParams(client, 1)
+				queryClient := s.backend.QueryClient.QueryClient.(*mocks.EVMQueryClient)
+				queryClient.EXPECT().TraceBlock(mock.Anything, mock.AnythingOfType("*types.QueryTraceBlockRequest")).
+					Run(func(_ context.Context, req *evmtypes.QueryTraceBlockRequest, _ ...grpc.CallOption) {
+						s.Require().Empty(req.Txs)
+					}).
+					Return(&evmtypes.QueryTraceBlockResponse{Data: []byte(`[]`)}, nil).
+					Once()
+			},
+			[]*evmtypes.TxTraceResult{},
 			&resBlockFilled,
 			&rpctypes.TraceConfig{},
 			true,
