@@ -4,6 +4,8 @@
 
 ### DEPENDENCIES
 
+- [\#1372](https://github.com/cosmos/evm/pull/1372) Bump `grpc` to `v1.83.2` (GO-2026-6348, GO-2026-6061) and `sonic` to `v1.15.5`, and build with Go 1.26. Requires Go 1.25 or later.
+
 ### API-BREAKING
 
 - Remove the RIP-7212 `precompiles/p256` precompile, `crypto/secp256r1`, `StaticPrecompiles.WithP256Precompile` and `P256PrecompileAddress` in favour of go-ethereum's Osaka `P256VERIFY` precompile at the same address, and rename `StaticPrecompiles.WithPraguePrecompiles` to `WithOsakaPrecompiles`. Existing `0x100` entries in `ActiveStaticPrecompiles` remain valid and need no migration.
