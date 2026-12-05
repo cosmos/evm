@@ -21,4 +21,7 @@ const (
 	ErrDifferentOriginFromSender = "origin address %s is not the same as sender address %s"
 	// ErrDenomNotFound is raised when the denom for the specified request does not exist.
 	ErrDenomNotFound = "denomination not found"
+	// ErrQueryDenoms is raised when the denoms query panics, for example on an
+	// invalid page request.
+	ErrQueryDenoms = "failed to query denoms: %v"
 )
