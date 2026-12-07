@@ -16,6 +16,7 @@
 
 ### IMPROVEMENTS
 
+- Sign raw bytes through the keyring with `SIGN_MODE_LEGACY_AMINO_JSON` instead of `SIGN_MODE_TEXTUAL`, and stop enabling `SIGN_MODE_TEXTUAL` in evmd, ahead of Cosmos SDK v0.55 removing it.
 - [\#758](https://github.com/cosmos/evm/pull/758) Cleanup precompiles abi.json.
 - [\#810](https://github.com/cosmos/evm/pull/810) Fix integration test suite to resolve lock contention problem from external app injection
 - [\#811](https://github.com/cosmos/evm/pull/811) Use sdk's DefaultBondDenom for default evm denom in genesis.
