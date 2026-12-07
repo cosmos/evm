@@ -128,6 +128,7 @@ func (b *Backend) Sign(address common.Address, data hexutil.Bytes) (hexutil.Byte
 	}
 
 	// Sign the requested hash with the wallet
+	// The mode only routes Ledger keys to a raw signature; local keys and the EVM Ledger ignore it.
 	signature, _, err := b.ClientCtx.Keyring.SignByAddress(from, data, signingtypes.SignMode_SIGN_MODE_LEGACY_AMINO_JSON)
 	if err != nil {
 		b.Logger.Error("keyring.SignByAddress failed", "address", address.Hex())
@@ -154,6 +155,7 @@ func (b *Backend) SignTypedData(address common.Address, typedData apitypes.Typed
 	}
 
 	// Sign the requested hash with the wallet
+	// The mode only routes Ledger keys to a raw signature; local keys and the EVM Ledger ignore it.
 	signature, _, err := b.ClientCtx.Keyring.SignByAddress(from, sigHash, signingtypes.SignMode_SIGN_MODE_LEGACY_AMINO_JSON)
 	if err != nil {
 		b.Logger.Error("keyring.SignByAddress failed", "address", address.Hex())
