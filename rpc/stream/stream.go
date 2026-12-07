@@ -5,6 +5,10 @@ import (
 	"sync"
 )
 
+// testHookBeforeWait, if set, runs in ReadBlocking after the read lock is
+// released and before the reader waits. Tests only.
+var testHookBeforeWait func()
+
 // Stream implements a data stream, user can subscribe the stream in blocking or non-blocking way using offsets.
 // it use a segmented ring buffer to store the items, with a fixed capacity, when buffer is full, the old data get pruned when new data comes.
 type Stream[V any] struct {
@@ -140,6 +144,9 @@ func (s *Stream[V]) ReadBlocking(ctx context.Context, offset int) ([]V, int) {
 		// never saw, and the reader would sleep until the next Add.
 		ch := s.cond.Chan()
 		s.mutex.RUnlock()
+		if testHookBeforeWait != nil {
+			testHookBeforeWait()
+		}
 		r := WaitChan(ctx, ch)
 		s.mutex.RLock()
 
