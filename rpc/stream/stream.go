@@ -65,9 +65,8 @@ func (s *Stream[V]) Add(vs ...V) int {
 	return s.lastID()
 }
 
-// Subscribe subscribes the stream in a loop, pass the chunks of items to the callback,
-// it only stops if the context is canceled.
-// it returns the last id of the items.
+// Subscribe subscribes the stream in a loop and passes the chunks of items to the callback.
+// It returns nil when the context is canceled, or the first error the callback returns.
 // It starts at the end of the stream as of its first read, so an item added
 // before that read is skipped. Use SubscribeFrom to start at a known position.
 func (s *Stream[V]) Subscribe(ctx context.Context, callback func([]V, int) error) error {
