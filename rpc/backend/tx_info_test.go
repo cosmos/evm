@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/big"
 	"path/filepath"
@@ -30,7 +31,10 @@ import (
 	servertypes "github.com/cosmos/evm/server/types"
 	"github.com/cosmos/evm/testutil/constants"
 	utiltx "github.com/cosmos/evm/testutil/tx"
+	feemarkettypes "github.com/cosmos/evm/x/feemarket/types"
 	evmtypes "github.com/cosmos/evm/x/vm/types"
+
+	sdkmath "cosmossdk.io/math"
 
 	"github.com/cosmos/cosmos-sdk/client"
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
@@ -892,4 +896,38 @@ func TestUnindexedCacheEvictsLowest(t *testing.T) {
 	_, ok := nilCache.get(1)
 	require.False(t, ok)
 	require.NotNil(t, nilCache.put(1, nil))
+}
+
+// eth_gasPrice builds the latest header, receipts included, so it must not
+// fail while the head block's txs are not indexed yet (#1358).
+func TestGasPriceUnindexedHead(t *testing.T) {
+	if evmtypes.GetEthChainConfig() == nil {
+		require.NoError(t, evmtypes.SetChainConfig(nil)) // the header reads the fork schedule
+	}
+	backend, _, _, _ := unindexedChain(t)
+
+	// a London block with a base fee: GasPrice suggests tip + base fee
+	baseFee := sdkmath.NewInt(1_000_000_000)
+	mockEVMQueryClient := backend.QueryClient.QueryClient.(*mocks.EVMQueryClient)
+	for i := len(mockEVMQueryClient.ExpectedCalls) - 1; i >= 0; i-- {
+		if mockEVMQueryClient.ExpectedCalls[i].Method == "BaseFee" {
+			mockEVMQueryClient.ExpectedCalls = append(mockEVMQueryClient.ExpectedCalls[:i], mockEVMQueryClient.ExpectedCalls[i+1:]...)
+		}
+	}
+	mockEVMQueryClient.On("BaseFee", mock.Anything, mock.Anything).
+		Return(&evmtypes.QueryBaseFeeResponse{BaseFee: &baseFee}, nil)
+	backend.QueryClient.FeeMarket.(*mocks.FeeMarketQueryClient).
+		On("Params", mock.Anything, mock.Anything).
+		Return(&feemarkettypes.QueryParamsResponse{Params: feemarkettypes.DefaultParams()}, nil)
+	mockEVMQueryClient.On("ValidatorAccount", mock.Anything, mock.Anything).
+		Return(nil, errors.New("no validator")).Maybe()
+	mockEVMQueryClient.On("GlobalMinGasPrice", mock.Anything, mock.Anything).
+		Return(&evmtypes.QueryGlobalMinGasPriceResponse{MinGasPrice: sdkmath.ZeroInt()}, nil)
+	mockClient := backend.ClientCtx.Client.(*mocks.Client)
+	mockClient.On("ConsensusParams", mock.Anything, mock.Anything).
+		Return(nil, errors.New("no consensus params")).Maybe()
+
+	price, err := backend.GasPrice(rpctypes.NewContextWithHeight(1))
+	require.NoError(t, err)
+	require.True(t, price.ToInt().Cmp(baseFee.BigInt()) >= 0, "gas price %s is below the base fee", price)
 }
