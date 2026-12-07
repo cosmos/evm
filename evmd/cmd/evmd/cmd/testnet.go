@@ -658,6 +658,9 @@ func collectGenFiles(
 		if err := genutil.ExportGenesisFile(appGenesis, genFile); err != nil {
 			return err
 		}
+		if err := setDefaultBlockMaxGas(genFile); err != nil {
+			return err
+		}
 	}
 
 	return nil

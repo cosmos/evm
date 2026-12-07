@@ -3,8 +3,10 @@ package vm
 import (
 	"fmt"
 	"math/big"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/tracing"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/core/vm"
@@ -12,10 +14,14 @@ import (
 	ethparams "github.com/ethereum/go-ethereum/params"
 	"github.com/holiman/uint256"
 
+	bankprecompile "github.com/cosmos/evm/precompiles/bank"
+	"github.com/cosmos/evm/precompiles/bech32"
 	testconstants "github.com/cosmos/evm/testutil/constants"
 	"github.com/cosmos/evm/testutil/integration/evm/network"
 	testkeyring "github.com/cosmos/evm/testutil/keyring"
 	utiltx "github.com/cosmos/evm/testutil/tx"
+	testutiltypes "github.com/cosmos/evm/testutil/types"
+	feemarkettypes "github.com/cosmos/evm/x/feemarket/types"
 	"github.com/cosmos/evm/x/vm/statedb"
 	"github.com/cosmos/evm/x/vm/types"
 
@@ -1155,6 +1161,28 @@ func (s *KeeperTestSuite) TestSetBalanceRejectsModuleAccounts() {
 			},
 		},
 		{
+			name: "unmaterialised module address, nonzero amount (reserved by name only)",
+			prepare: func() setup {
+				modEth := common.BytesToAddress(authtypes.NewModuleAddress(feemarkettypes.ModuleName).Bytes())
+				return setup{
+					addr:    modEth,
+					current: s.Network.App.GetEVMKeeper().GetBalance(s.Network.GetContext(), modEth),
+				}
+			},
+			amountFn: func(_ *uint256.Int) *uint256.Int { return uint256.NewInt(1) },
+		},
+		{
+			name: "unmaterialised module address, equal amount (reserved by name only)",
+			prepare: func() setup {
+				modEth := common.BytesToAddress(authtypes.NewModuleAddress(feemarkettypes.ModuleName).Bytes())
+				return setup{
+					addr:    modEth,
+					current: s.Network.App.GetEVMKeeper().GetBalance(s.Network.GetContext(), modEth),
+				}
+			},
+			amountFn: func(cur *uint256.Int) *uint256.Int { return new(uint256.Int).Set(cur) },
+		},
+		{
 			name: "bonded_tokens_pool, equal (isModule arm, isBlockedChange skipped)",
 			prepare: func() setup {
 				modEth := common.BytesToAddress(authtypes.NewModuleAddress(stakingtypes.BondedPoolName).Bytes())
@@ -1181,6 +1209,56 @@ func (s *KeeperTestSuite) TestSetBalanceRejectsModuleAccounts() {
 			s.Require().Equal(st.current, after)
 		})
 	}
+}
+
+func (s *KeeperTestSuite) TestSetAccountRejectsUnmaterialisedModuleAddress() {
+	s.SetupTest()
+	ctx := s.Network.GetContext()
+	cosmosAddr := authtypes.NewModuleAddress(feemarkettypes.ModuleName)
+	modEth := common.BytesToAddress(cosmosAddr.Bytes())
+
+	// the module address is reserved in the permission table but has never
+	// been materialised in x/auth
+	s.Require().Nil(s.Network.App.GetAccountKeeper().GetAccount(ctx, cosmosAddr))
+	s.Require().True(s.Network.App.GetBankKeeper().BlockedAddr(cosmosAddr))
+
+	err := s.Network.App.GetEVMKeeper().SetAccount(ctx, modEth, statedb.Account{
+		Nonce:    1,
+		Balance:  uint256.NewInt(0),
+		CodeHash: types.EmptyCodeHash,
+	})
+	s.Require().Error(err)
+	s.Require().Contains(err.Error(), "is not allowed to receive funds")
+
+	// the reserved address must not have been squatted by a BaseAccount
+	s.Require().Nil(s.Network.App.GetAccountKeeper().GetAccount(ctx, cosmosAddr))
+}
+
+func (s *KeeperTestSuite) TestCallPrecompileWithoutAccount() {
+	s.SetupTest()
+	addr := common.HexToAddress(types.Bech32PrecompileAddress)
+	cosmosAddr := sdk.AccAddress(addr.Bytes())
+
+	// the precompile address is blocked in x/bank but has no account in x/auth
+	// yet
+	s.Require().Nil(s.Network.App.GetAccountKeeper().GetAccount(s.Network.GetContext(), cosmosAddr))
+	s.Require().True(s.Network.App.GetBankKeeper().BlockedAddr(cosmosAddr))
+
+	// a real transaction to the precompile must succeed and leave an account behind
+	res, err := s.Factory.ExecuteContractCall(
+		s.Keyring.GetPrivKey(0),
+		types.EvmTxArgs{To: &addr},
+		testutiltypes.CallArgs{
+			ContractABI: bech32.ABI,
+			MethodName:  bech32.HexToBech32Method,
+			Args:        []interface{}{s.Keyring.GetAddr(0), testconstants.ExampleBech32Prefix},
+		},
+	)
+	s.Require().NoError(err)
+	s.Require().True(res.IsOK(), res.Log)
+
+	s.Require().NoError(s.Network.NextBlock())
+	s.Require().NotNil(s.Network.App.GetAccountKeeper().GetAccount(s.Network.GetContext(), cosmosAddr))
 }
 
 func (s *KeeperTestSuite) TestSetBalanceAllowsEOA() {
@@ -1375,4 +1453,190 @@ func (s *KeeperTestSuite) TestDeleteAccount() {
 			}
 		})
 	}
+}
+
+// supplyGap returns the x/bank total supply of the EVM coin and the supply
+// minus the sum of all balances of that coin.
+func (s *KeeperTestSuite) supplyGap() (math.Int, math.Int) {
+	ctx := s.Network.GetContext()
+	bk := s.Network.App.GetBankKeeper()
+	denom := types.GetEVMCoinExtendedDenom()
+	supply := bk.GetSupply(ctx, denom).Amount
+	sum := math.ZeroInt()
+	bk.IterateAllBalances(ctx, func(_ sdk.AccAddress, coin sdk.Coin) bool {
+		if coin.Denom == denom {
+			sum = sum.Add(coin.Amount)
+		}
+		return false
+	})
+	return supply, supply.Sub(sum)
+}
+
+// newSupplyTestEVM returns an EVM on db, sent by the first keyring account.
+func (s *KeeperTestSuite) newSupplyTestEVM(db *statedb.StateDB) *vm.EVM {
+	ctx := s.Network.GetContext()
+	ek := s.Network.App.GetEVMKeeper()
+	cfg, err := ek.EVMConfig(ctx, ctx.BlockHeader().ProposerAddress)
+	s.Require().NoError(err)
+	return ek.NewEVM(ctx, core.Message{From: s.Keyring.GetAddr(0), GasPrice: big.NewInt(0)}, cfg, nil, db)
+}
+
+// TestSelfDestructBurnsDestroyedValue checks that value destroyed by an
+// EIP-6780 same-tx create and self-destruct to itself is removed from the
+// x/bank total supply.
+func (s *KeeperTestSuite) TestSelfDestructBurnsDestroyedValue() {
+	sender := s.Keyring.GetAddr(0)
+	value := uint256.NewInt(1_000_000)
+	supplyBefore, gap := s.supplyGap()
+	s.Require().True(gap.IsZero(), "supply/balances gap: %s", gap)
+
+	db := s.StateDB()
+	machine := s.newSupplyTestEVM(db)
+	// ADDRESS SELFDESTRUCT
+	_, contract, _, err := machine.Create(sender, []byte{0x30, 0xff}, 1_000_000, value)
+	s.Require().NoError(err)
+	s.Require().True(db.HasSelfDestructed(contract))
+	s.Require().NoError(db.Commit())
+
+	supplyAfter, gap := s.supplyGap()
+	s.Require().True(gap.IsZero(), "supply/balances gap: %s", gap)
+	s.Require().Equal(supplyBefore.Sub(math.NewIntFromBigInt(value.ToBig())).String(), supplyAfter.String())
+}
+
+// TestSelfDestructBurnsValueFlushedByPrecompile checks that value destroyed by
+// a same-tx self-destruct is burned on the final Commit when a precompile call
+// flushed the StateDB, and deleted the contract, in between.
+func (s *KeeperTestSuite) TestSelfDestructBurnsValueFlushedByPrecompile() {
+	sender := s.Keyring.GetAddr(0)
+	value := uint256.NewInt(1_000_000)
+	supplyBefore, gap := s.supplyGap()
+	s.Require().True(gap.IsZero(), "supply/balances gap: %s", gap)
+
+	db := s.StateDB()
+	machine := s.newSupplyTestEVM(db)
+	// ADDRESS SELFDESTRUCT
+	_, contract, _, err := machine.Create(sender, []byte{0x30, 0xff}, 1_000_000, value)
+	s.Require().NoError(err)
+	s.Require().True(db.HasSelfDestructed(contract))
+
+	// A successful native query flushes the dirty objects.
+	query, err := bankprecompile.ABI.Pack("totalSupply")
+	s.Require().NoError(err)
+	_, _, err = machine.Call(sender, common.HexToAddress(types.BankPrecompileAddress), query, 1_000_000, uint256.NewInt(0))
+	s.Require().NoError(err)
+	s.Require().NoError(db.Commit())
+
+	supplyAfter, gap := s.supplyGap()
+	s.Require().True(gap.IsZero(), "supply/balances gap: %s", gap)
+	s.Require().Equal(supplyBefore.Sub(math.NewIntFromBigInt(value.ToBig())).String(), supplyAfter.String())
+}
+
+// TestSelfDestructRevertedBurnsNothing checks that nothing is burned when the
+// call frame holding a same-tx self-destruct reverts.
+func (s *KeeperTestSuite) TestSelfDestructRevertedBurnsNothing() {
+	sender := s.Keyring.GetAddr(0)
+	supplyBefore, _ := s.supplyGap()
+
+	db := s.StateDB()
+	machine := s.newSupplyTestEVM(db)
+	// CREATE a child running ADDRESS SELFDESTRUCT with all the value, then REVERT.
+	initCode := []byte{
+		0x61, 0x30, 0xff, 0x60, 0x00, 0x52, // MSTORE(0, 0x30ff)
+		0x60, 0x02, 0x60, 0x1e, 0x47, 0xf0, 0x50, // POP(CREATE(SELFBALANCE, 30, 2))
+		0x60, 0x00, 0x60, 0x00, 0xfd, // REVERT(0, 0)
+	}
+	_, _, _, err := machine.Create(sender, initCode, 1_000_000, uint256.NewInt(1_000_000))
+	s.Require().ErrorIs(err, vm.ErrExecutionReverted)
+	s.Require().NoError(db.Commit())
+
+	supplyAfter, gap := s.supplyGap()
+	s.Require().True(gap.IsZero(), "supply/balances gap: %s", gap)
+	s.Require().Equal(supplyBefore.String(), supplyAfter.String())
+}
+
+// TestSelfDestructFlushDoesNotBurnRecoverableValue checks that a balance a
+// self-destructed contract holds when a precompile call flushes the StateDB is
+// not burned, since the contract can still transfer it out later in the tx.
+func (s *KeeperTestSuite) TestSelfDestructFlushDoesNotBurnRecoverableValue() {
+	sender := s.Keyring.GetAddr(0)
+	supplyBefore, _ := s.supplyGap()
+
+	db := s.StateDB()
+	machine := s.newSupplyTestEVM(db)
+	// Deploy PUSH0 CALLDATALOAD SELFDESTRUCT as runtime code.
+	initCode := []byte{
+		0x60, 0x03, 0x60, 0x0c, 0x60, 0x00, 0x39,
+		0x60, 0x03, 0x60, 0x00, 0xf3, 0x5f, 0x35, 0xff,
+	}
+	_, target, _, err := machine.Create(sender, initCode, 1_000_000, uint256.NewInt(0))
+	s.Require().NoError(err)
+	beneficiary := common.LeftPadBytes(sender.Bytes(), 32)
+	_, _, err = machine.Call(sender, target, beneficiary, 1_000_000, uint256.NewInt(0))
+	s.Require().NoError(err)
+	s.Require().True(db.HasSelfDestructed(target))
+
+	// Force-fund the target without executing its code.
+	fundInit := append([]byte{0x73}, target.Bytes()...)
+	fundInit = append(fundInit, 0xff)
+	_, _, _, err = machine.Create(sender, fundInit, 1_000_000, uint256.NewInt(1_000_000))
+	s.Require().NoError(err)
+	s.Require().Equal(uint64(1_000_000), db.GetBalance(target).Uint64())
+
+	// A successful native query flushes the dirty objects.
+	query, err := bankprecompile.ABI.Pack("totalSupply")
+	s.Require().NoError(err)
+	_, _, err = machine.Call(sender, common.HexToAddress(types.BankPrecompileAddress), query, 1_000_000, uint256.NewInt(0))
+	s.Require().NoError(err)
+
+	// The target can still execute and return all value to the sender.
+	_, _, err = machine.Call(sender, target, beneficiary, 1_000_000, uint256.NewInt(0))
+	s.Require().NoError(err)
+	s.Require().NoError(db.Commit())
+
+	supplyAfter, gap := s.supplyGap()
+	s.Require().True(gap.IsZero(), "supply/balances gap: %s", gap)
+	s.Require().Equal(supplyBefore.String(), supplyAfter.String())
+}
+
+// TestSelfDestructBurnsLockedBalance checks that locked vesting coins held at
+// an address before a contract is deployed there and self-destructed in the
+// same tx are removed from the x/bank total supply.
+func (s *KeeperTestSuite) TestSelfDestructBurnsLockedBalance() {
+	sender := s.Keyring.GetAddr(0)
+	ctx := s.Network.GetContext()
+	ak := s.Network.App.GetAccountKeeper()
+	bk := s.Network.App.GetBankKeeper()
+
+	// Create a vesting account at the next CREATE address of the sender.
+	target := crypto.CreateAddress(sender, s.StateDB().GetNonce(sender))
+	locked := sdk.NewCoins(sdk.NewCoin(types.GetEVMCoinExtendedDenom(), math.NewInt(1_000_000)))
+	vestingAcc, err := vestingtypes.NewContinuousVestingAccount(
+		authtypes.NewBaseAccountWithAddress(target.Bytes()), locked,
+		ctx.BlockTime().Unix(), ctx.BlockTime().Add(time.Hour).Unix(),
+	)
+	s.Require().NoError(err)
+	ak.SetAccount(ctx, ak.NewAccount(ctx, vestingAcc))
+	s.Require().NoError(bk.SendCoins(ctx, sender.Bytes(), target.Bytes(), locked))
+	s.Require().True(bk.LockedCoins(ctx, target.Bytes()).Equal(locked))
+	supplyBefore, gap := s.supplyGap()
+	s.Require().True(gap.IsZero(), "supply/balances gap: %s", gap)
+
+	// Deploy PUSH0 CALLDATALOAD SELFDESTRUCT there and self-destruct to itself.
+	db := s.StateDB()
+	machine := s.newSupplyTestEVM(db)
+	initCode := []byte{
+		0x60, 0x03, 0x60, 0x0c, 0x60, 0x00, 0x39,
+		0x60, 0x03, 0x60, 0x00, 0xf3, 0x5f, 0x35, 0xff,
+	}
+	_, contract, _, err := machine.Create(sender, initCode, 1_000_000, uint256.NewInt(0))
+	s.Require().NoError(err)
+	s.Require().Equal(target, contract)
+	_, _, err = machine.Call(sender, target, common.LeftPadBytes(target.Bytes(), 32), 1_000_000, uint256.NewInt(0))
+	s.Require().NoError(err)
+	s.Require().True(db.HasSelfDestructed(target))
+	s.Require().NoError(db.Commit())
+
+	supplyAfter, gap := s.supplyGap()
+	s.Require().True(gap.IsZero(), "supply/balances gap: %s", gap)
+	s.Require().Equal(supplyBefore.Sub(locked.AmountOf(types.GetEVMCoinExtendedDenom())).String(), supplyAfter.String())
 }

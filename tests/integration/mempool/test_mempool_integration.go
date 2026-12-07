@@ -208,15 +208,16 @@ func (s *IntegrationTestSuite) TestMempoolRemove() {
 			},
 		},
 		{
-			name: "remove empty transaction should fail",
+			name: "remove empty transaction is a no-op",
 			setupTx: func() sdk.Tx {
 				txBuilder := s.network.App.GetTxConfig().NewTxBuilder()
 				return txBuilder.GetTx()
 			},
-			insertFirst:   false,
-			wantError:     true,
-			errorContains: "transaction has no messages",
+			insertFirst: false,
+			wantError:   false,
 			verifyFunc: func() {
+				mpool := s.network.App.GetMempool()
+				s.Require().Equal(0, mpool.CountTx())
 			},
 		},
 	}

@@ -210,7 +210,7 @@ func (m *RecheckMempool) Insert(_ context.Context, tx sdk.Tx) (err error) {
 		ctx, write = m.rechecker.GetContext()
 	}
 
-	anteCtx, err := m.rechecker.RecheckCosmos(ctx, tx)
+	anteCtx, err := m.recheckTx(ctx, tx)
 	if err != nil {
 		return fmt.Errorf("ante handler failed: %w", err)
 	}
@@ -235,6 +235,22 @@ func (m *RecheckMempool) Insert(_ context.Context, tx sdk.Tx) (err error) {
 	m.markTxInserted(tx)
 
 	return nil
+}
+
+// recheckTx runs the ante handler for tx through the rechecker and converts
+// any panic into an error, so that a panic triggered by a pooled transaction
+// drops the transaction instead of crashing the recheck goroutine or the insert
+// path. The rechecker's branched context is only written on success, so partial
+// state changes from a panicked run are discarded.
+func (m *RecheckMempool) recheckTx(ctx sdk.Context, tx sdk.Tx) (anteCtx sdk.Context, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			m.logger.Error("ante handler panicked during recheck", "panic", r)
+			err = fmt.Errorf("ante handler panicked: %v", r)
+		}
+	}()
+
+	return m.rechecker.RecheckCosmos(ctx, tx)
 }
 
 // Remove is a noop for this pool. All removals are processed during the async
@@ -264,8 +280,9 @@ func (m *RecheckMempool) RemoveWithReason(_ context.Context, tx sdk.Tx, _ sdkmem
 	return m.Remove(tx)
 }
 
-// reserveTx extracts the signers of tx and acquires their reserver
-// holds. Returns any addresses who are now reserved, and any errors that occurred.
+// reserveTx extracts the signers and fee granter of tx and acquires their
+// reserver holds. Returns any addresses who are now reserved, and any errors
+// that occurred.
 func (m *RecheckMempool) reserveTx(tx sdk.Tx) ([]common.Address, error) {
 	addrs, err := extractEVMAddresses(m.signerExtractor, tx)
 	if err != nil {
@@ -279,10 +296,10 @@ func (m *RecheckMempool) reserveTx(tx sdk.Tx) ([]common.Address, error) {
 	return addrs, nil
 }
 
-// unreserveTx extracts the signers of tx and releases their
-// reserver holds. Returns an error only if signer extraction fails; any
-// error from the reserver itself is swallowed to preserve the prior
-// best-effort cleanup semantics.
+// unreserveTx extracts the signers and fee granter of tx and releases their
+// reserver holds. Returns an error only if signer extraction fails; any error
+// from the reserver itself is swallowed to preserve the prior best-effort
+// cleanup semantics.
 func (m *RecheckMempool) unreserveTx(tx sdk.Tx) error {
 	addrs, err := extractEVMAddresses(m.signerExtractor, tx)
 	if err != nil {
@@ -481,7 +498,7 @@ func (m *RecheckMempool) runRecheck(done chan struct{}, newHead *ethtypes.Header
 		keepFuturesOnError := false
 		if !invalidTx {
 			ctx, write := m.rechecker.GetContext()
-			_, err := m.rechecker.RecheckCosmos(ctx, txn)
+			_, err := m.recheckTx(ctx, txn)
 			if err == nil {
 				write()
 				m.markTxRechecked(txn)
@@ -498,7 +515,15 @@ func (m *RecheckMempool) runRecheck(done chan struct{}, newHead *ethtypes.Header
 			// nonce became too low. we still remove this tx, but we do not
 			// want to cascade and evict the signer's tx at nonce+1 since
 			// that may still be valid at the correct nonce.
-			if errors.Is(err, sdkerrors.ErrWrongSequence) {
+			//
+			// a timeout error is handled the same way. once a timeout-bound
+			// tx is committed at its last valid height, its recheck fails on
+			// the timeout check, which runs before the sequence check. the
+			// signer's tx at nonce+1 is still rechecked on its own and is
+			// removed there if the timed-out tx was never committed.
+			if errors.Is(err, sdkerrors.ErrWrongSequence) ||
+				errors.Is(err, sdkerrors.ErrTxTimeoutHeight) ||
+				errors.Is(err, sdkerrors.ErrTxTimeout) {
 				keepFuturesOnError = true
 			}
 		}
@@ -654,10 +679,51 @@ func extractEVMAddresses(extractor sdkmempool.SignerExtractionAdapter, tx sdk.Tx
 		return nil, err
 	}
 
-	addrs := make([]common.Address, len(signers))
-	for i, s := range signers {
-		addrs[i] = common.BytesToAddress(s.Signer)
+	addrs := make([]common.Address, 0, len(signers)+1)
+	seen := make(map[common.Address]struct{}, len(signers)+1)
+	for _, s := range signers {
+		addr := common.BytesToAddress(s.Signer)
+		if _, ok := seen[addr]; ok {
+			continue
+		}
+		seen[addr] = struct{}{}
+		addrs = append(addrs, addr)
+	}
+
+	// The fee granter, when set, is the account the tx's fees are deducted
+	// from at execution time. Reserving only the signers would let a tx whose
+	// fee granter is account A coexist in this pool with an EVM pool tx from
+	// A, even when A's balance cannot cover both fees. An explicit fee payer
+	// must sign the tx, so it is already among the signers.
+	granter, err := feeGranter(tx)
+	if err != nil {
+		return nil, err
+	}
+	if len(granter) > 0 {
+		addr := common.BytesToAddress(granter)
+		if _, ok := seen[addr]; !ok {
+			addrs = append(addrs, addr)
+		}
 	}
 
 	return addrs, nil
+}
+
+// feeGranter returns the fee granter of tx, if any. The SDK's FeeGranter
+// accessor panics when the granter address cannot be decoded, which a tx can
+// still carry after binary decoding, so the panic is converted into an error
+// here rather than escaping the per-tx insert path.
+func feeGranter(tx sdk.Tx) (granter []byte, err error) {
+	feeTx, ok := tx.(sdk.FeeTx)
+	if !ok {
+		return nil, nil
+	}
+
+	defer func() {
+		if r := recover(); r != nil {
+			granter, err = nil, fmt.Errorf("invalid fee granter: %v", r)
+		}
+	}()
+
+	return feeTx.FeeGranter(), nil
 }

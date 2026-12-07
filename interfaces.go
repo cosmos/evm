@@ -198,9 +198,6 @@ type (
 		TransferKeeperProvider
 		IBCKeeperProvider
 	}
-	P256PrecompileApp interface {
-		TestApp
-	}
 	SlashingPrecompileApp interface {
 		TestApp
 		SlashingKeeperProvider
