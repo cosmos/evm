@@ -25,6 +25,7 @@ import (
 	"github.com/cosmos/evm/mempool/mocks"
 	"github.com/cosmos/evm/mempool/reserver"
 	"github.com/cosmos/evm/testutil/constants"
+	"github.com/cosmos/evm/x/vm/statedb"
 	vmtypes "github.com/cosmos/evm/x/vm/types"
 
 	"cosmossdk.io/log/v2"
@@ -93,6 +94,7 @@ func newTestBlockchainWithGetter(t *testing.T, getCtx func(int64, bool) (sdk.Con
 	vmKeeper := mocks.NewVMKeeperI(t)
 	feeMarketKeeper := mocks.NewFeeMarketKeeper(t)
 	vmKeeper.On("GetBaseFee", mock.Anything).Return(big.NewInt(0)).Maybe()
+	vmKeeper.On("GetAccount", mock.Anything, mock.Anything).Return((*statedb.Account)(nil)).Maybe()
 	vmKeeper.On("GetEvmCoinInfo", mock.Anything).
 		Return(vmtypes.EvmCoinInfo{Denom: recheckTestFeeDenom}).Maybe()
 	feeMarketKeeper.On("GetBlockGasWanted", mock.Anything).Return(uint64(0)).Maybe()
@@ -516,8 +518,27 @@ func TestMempool_Recheck(t *testing.T) {
 		name           string
 		insertTxs      []accountTx
 		failTxs        []accountTx
+		committed      []accountTx // account sequences advanced past these nonces before the recheck
 		expectedRemain []accountTx
 	}{
+		{
+			name: "committed first nonce fails - keeps higher nonces",
+			insertTxs: []accountTx{
+				{account: 0, nonce: 0},
+				{account: 0, nonce: 1},
+				{account: 0, nonce: 2},
+			},
+			failTxs: []accountTx{
+				{account: 0, nonce: 0},
+			},
+			committed: []accountTx{
+				{account: 0, nonce: 0},
+			},
+			expectedRemain: []accountTx{
+				{account: 0, nonce: 1},
+				{account: 0, nonce: 2},
+			},
+		},
 		{
 			name: "single account middle nonce fails - removes it and higher nonces",
 			insertTxs: []accountTx{
@@ -662,6 +683,10 @@ func TestMempool_Recheck(t *testing.T) {
 				}
 				return ctx, nil
 			})
+
+			for _, c := range tc.committed {
+				s.AdvanceNonce(t, accounts[c.account].address, c.nonce+1)
+			}
 
 			mp.RecheckCosmosTxs(testHeader(1))
 
