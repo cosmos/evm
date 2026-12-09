@@ -214,7 +214,7 @@ func (m *RecheckMempool) Insert(_ context.Context, tx sdk.Tx) (err error) {
 		return fmt.Errorf("ante handler failed: %w", err)
 	}
 
-	if err := m.ExtMempool.Insert(ctx, tx); err != nil {
+	if err := m.ExtMempool.Insert(ctx, tx, sdkmempool.InsertOption{}); err != nil {
 		return err
 	}
 
@@ -469,7 +469,7 @@ func (m *RecheckMempool) runRecheck(done chan struct{}, newHead *ethtypes.Header
 			return
 		}
 
-		txn := iter.Tx()
+		txn := iter.Tx().Tx
 		if txn == nil {
 			break
 		}
@@ -512,6 +512,17 @@ func (m *RecheckMempool) runRecheck(done chan struct{}, newHead *ethtypes.Header
 			// that may still be valid at the correct nonce.
 			if errors.Is(err, sdkerrors.ErrWrongSequence) {
 				keepFuturesOnError = true
+			} else {
+				// a tx whose sequence is below every signer's account sequence
+				// in the recheck state has had its nonce used, either by a
+				// committed block or by an earlier tx rechecked in this pass,
+				// so the signers' later txs have no nonce gap. keep them
+				// whatever the error: since Cosmos SDK v0.55 a tx committed at
+				// its timeout height fails the CheckTx timeout check before
+				// the sequence check. read the sequences from a fresh branch,
+				// since the failed ante run may have written to ctx.
+				committedCtx, _ := m.rechecker.GetContext()
+				keepFuturesOnError = m.sequencesUsed(committedCtx, signers)
 			}
 		}
 
@@ -552,6 +563,32 @@ func (m *RecheckMempool) runRecheck(done chan struct{}, newHead *ethtypes.Header
 		}
 	}
 	txsRemoved = len(removeTxs)
+}
+
+// sequencesUsed reports whether every signer's sequence in the tx is below
+// that signer's account sequence in ctx, meaning the tx's nonce is already
+// used. It returns false if reading the accounts panics, which falls back to
+// evicting the signers' later txs.
+func (m *RecheckMempool) sequencesUsed(ctx sdk.Context, signers []sdkmempool.SignerData) (used bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			m.logger.Error("reading account sequences panicked during recheck", "panic", r)
+			used = false
+		}
+	}()
+	if len(signers) == 0 {
+		return false
+	}
+	for _, s := range signers {
+		if len(s.Signer) != common.AddressLength {
+			return false
+		}
+		acc := m.blockchain.vmKeeper.GetAccount(ctx, common.BytesToAddress(s.Signer))
+		if acc == nil || s.Sequence >= acc.Nonce {
+			return false
+		}
+	}
+	return true
 }
 
 // markTxRechecked adds a tx into the height synced cosmos tx store.

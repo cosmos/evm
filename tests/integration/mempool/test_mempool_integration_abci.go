@@ -21,6 +21,7 @@ import (
 	"github.com/cosmos/cosmos-sdk/client"
 	cryptotypes "github.com/cosmos/cosmos-sdk/crypto/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 	"github.com/cosmos/cosmos-sdk/types/mempool"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 )
@@ -219,7 +220,7 @@ func (s *IntegrationTestSuite) TestTransactionOrderingWithABCIMethodCalls() {
 			}
 			iterator := mpool.Select(ctx.WithBlockHeight(ctx.BlockHeight()+1), nil)
 			for _, txHash := range expTxHashes {
-				actualTxHash := s.getTxHash(iterator.Tx())
+				actualTxHash := s.getTxHash(iterator.Tx().Tx)
 				s.Require().Equal(txHash, actualTxHash)
 
 				iterator = iterator.Next()
@@ -300,37 +301,38 @@ func (s *IntegrationTestSuite) proposeAndCommitNextBlock() map[string]bool {
 	return proposed
 }
 
-// TestPrepareProposalExcludesExpiredTimeoutTx asserts that a tx that is valid
-// at the committed height H but expired in the next block's context is
-// admitted to the mempool and left out of the proposal for H+1, together with
-// any later tx from the same sender, so ProcessProposal accepts the proposal.
+// TestPrepareProposalExcludesExpiredTimeoutTx asserts that a tx whose
+// timeout height or timestamp equals the committed height H or block time is
+// rejected at mempool insert, since it cannot execute before H+1, together
+// with any later tx from the same sender, so it is never proposed.
 func (s *IntegrationTestSuite) TestPrepareProposalExcludesExpiredTimeoutTx() {
 	testCases := []struct {
-		name      string
-		createTxs func(height int64, blockTime time.Time) []sdk.Tx
+		name          string
+		createTx      func(height int64, blockTime time.Time) sdk.Tx
+		expErr        error
+		withSuccessor bool
 	}{
 		{
 			name: "timeout_height equal to the committed height",
-			createTxs: func(height int64, _ time.Time) []sdk.Tx {
-				return []sdk.Tx{s.createCosmosSendTxWithTimeout(s.keyring.GetKey(0), big.NewInt(1000000000), uint64(height), time.Time{})} //#nosec G115 -- height is positive
+			createTx: func(height int64, _ time.Time) sdk.Tx {
+				return s.createCosmosSendTxWithTimeout(s.keyring.GetKey(0), big.NewInt(1000000000), uint64(height), time.Time{}) //#nosec G115 -- height is positive
 			},
+			expErr: sdkerrors.ErrTxTimeoutHeight,
 		},
 		{
 			name: "timeout_timestamp equal to the committed block time",
-			createTxs: func(_ int64, blockTime time.Time) []sdk.Tx {
-				return []sdk.Tx{s.createCosmosSendTxWithTimeout(s.keyring.GetKey(0), big.NewInt(1000000000), 0, blockTime)}
+			createTx: func(_ int64, blockTime time.Time) sdk.Tx {
+				return s.createCosmosSendTxWithTimeout(s.keyring.GetKey(0), big.NewInt(1000000000), 0, blockTime)
 			},
+			expErr: sdkerrors.ErrTxTimeout,
 		},
 		{
-			name: "expired tx followed by a valid tx from the same sender",
-			createTxs: func(height int64, _ time.Time) []sdk.Tx {
-				key := s.keyring.GetKey(0)
-				sequence := s.network.App.GetAccountKeeper().GetAccount(s.network.GetContext(), key.AccAddr).GetSequence()
-				return []sdk.Tx{
-					s.createCosmosSendTxWithTimeout(key, big.NewInt(1000000000), uint64(height), time.Time{}), //#nosec G115 -- height is positive
-					s.createCosmosSendTxWithNonceAndGas(key, sequence+1, big.NewInt(1000), cosmosSendGas, big.NewInt(1000000000)),
-				}
+			name: "expired tx followed by a tx from the same sender",
+			createTx: func(height int64, _ time.Time) sdk.Tx {
+				return s.createCosmosSendTxWithTimeout(s.keyring.GetKey(0), big.NewInt(1000000000), uint64(height), time.Time{}) //#nosec G115 -- height is positive
 			},
+			expErr:        sdkerrors.ErrTxTimeoutHeight,
+			withSuccessor: true,
 		},
 	}
 	for _, tc := range testCases {
@@ -338,10 +340,19 @@ func (s *IntegrationTestSuite) TestPrepareProposalExcludesExpiredTimeoutTx() {
 			s.TearDownTest()
 			s.SetupTest()
 
+			key := s.keyring.GetKey(0)
 			ctx := s.network.GetContext()
-			excludedTxs := tc.createTxs(ctx.BlockHeight(), ctx.BlockTime())
+			sequence := s.network.App.GetAccountKeeper().GetAccount(ctx, key.AccAddr).GetSequence()
+
+			expiredTx := tc.createTx(ctx.BlockHeight(), ctx.BlockTime())
+			s.Require().ErrorIs(s.insertTx(expiredTx), tc.expErr)
+
+			if tc.withSuccessor {
+				successorTx := s.createCosmosSendTxWithNonceAndGas(key, sequence+1, big.NewInt(1000), cosmosSendGas, big.NewInt(1000000000))
+				s.Require().ErrorIs(s.insertTx(successorTx), sdkerrors.ErrWrongSequence)
+			}
+
 			validTx := s.createCosmosSendTx(s.keyring.GetKey(1), big.NewInt(1000000000))
-			s.Require().NoError(s.insertTxs(excludedTxs))
 			s.Require().NoError(s.insertTx(validTx))
 
 			proposed := s.proposeAndCommitNextBlock()
@@ -376,6 +387,35 @@ func (s *IntegrationTestSuite) TestCommittedTimeoutTxKeepsSuccessorProposable() 
 	s.Require().Equal(map[string]bool{s.getTxHash(successorTx): true}, proposed)
 }
 
+// TestUncommittedTimeoutTxEvictsSuccessor asserts that when a timeout-bound
+// tx at sequence n expires without being committed, the recheck evicts it and
+// its successor at sequence n+1, which now has a nonce gap.
+func (s *IntegrationTestSuite) TestUncommittedTimeoutTxEvictsSuccessor() {
+	s.TearDownTest()
+	s.SetupTest()
+
+	key := s.keyring.GetKey(0)
+	ctx := s.network.GetContext()
+	sequence := s.network.App.GetAccountKeeper().GetAccount(ctx, key.AccAddr).GetSequence()
+
+	timeoutTx := s.createCosmosSendTxWithTimeout(key, big.NewInt(1000000000), uint64(ctx.BlockHeight()+1), time.Time{}) //#nosec G115 -- height is positive
+	successorTx := s.createCosmosSendTxWithNonceAndGas(key, sequence+1, big.NewInt(1000), cosmosSendGas, big.NewInt(1000000000))
+	s.Require().NoError(s.insertTxs([]sdk.Tx{timeoutTx, successorTx}))
+
+	// commit the timeout tx's last valid height without it
+	res, err := s.network.NextBlockWithTxs()
+	s.Require().NoError(err)
+	s.Require().Empty(res.GetTxResults())
+
+	mpool, ok := s.network.App.GetMempool().(*evmmempool.Mempool)
+	s.Require().True(ok)
+	mpool.RecheckCosmosTxs(mpool.GetBlockchain().CurrentBlock())
+	s.Require().Zero(mpool.CountTx())
+
+	proposed := s.proposeAndCommitNextBlock()
+	s.Require().Empty(proposed)
+}
+
 // zeroMsgTxPool serves a zero-message tx ahead of the app mempool's txs and
 // records the txs PrepareProposal removes before forwarding the removal to
 // the app mempool.
@@ -385,8 +425,8 @@ type zeroMsgTxPool struct {
 	removed   []sdk.Tx
 }
 
-func (p *zeroMsgTxPool) SelectBy(ctx context.Context, txs [][]byte, callback func(sdk.Tx) bool) {
-	if !callback(p.zeroMsgTx) {
+func (p *zeroMsgTxPool) SelectBy(ctx context.Context, txs [][]byte, callback func(mempool.PooledTx) bool) {
+	if !callback(mempool.PooledTx{Tx: p.zeroMsgTx}) {
 		return
 	}
 	p.ExtMempool.SelectBy(ctx, txs, callback)
@@ -708,7 +748,7 @@ func (s *IntegrationTestSuite) TestNonceGappedEVMTransactionsWithABCIMethodCalls
 
 			// Check whether expected transactions are included and returned as pending state in mempool
 			for _, txHash := range expTxHashes {
-				actualTxHash := s.getTxHash(iterator.Tx())
+				actualTxHash := s.getTxHash(iterator.Tx().Tx)
 				s.Require().Equal(txHash, actualTxHash)
 
 				iterator = iterator.Next()
@@ -934,7 +974,7 @@ func (s *IntegrationTestSuite) TestRechecking() {
 				// inserting this will fail with out of balance. if we have
 				// correctly discarded its writes, the insert will succeed.
 				tx := s.createCosmosSendTx(keyA, big.NewInt(1_000_000_000))
-				err := mpool.Insert(s.network.GetContext(), tx)
+				err := mpool.Insert(s.network.GetContext(), tx, mempool.InsertOption{})
 				s.Require().NoError(err, "tx should have been successfully inserted after recheck")
 			},
 		},

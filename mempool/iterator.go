@@ -82,7 +82,7 @@ func NewEVMMempoolIterator(
 	blockchain *Blockchain,
 ) mempool.Iterator {
 	hasEVM := evmIterator != nil && !evmIterator.Empty()
-	hasCosmos := cosmosIterator != nil && cosmosIterator.Tx() != nil
+	hasCosmos := cosmosIterator != nil && cosmosIterator.Tx().Tx != nil
 
 	if !hasEVM && !hasCosmos {
 		return nil
@@ -164,9 +164,10 @@ func (i *EVMMempoolIterator) handleNextCosmosAction() {
 	i.nextCosmosAction = none
 }
 
-// Tx returns the current transaction from the iterator.
-func (i *EVMMempoolIterator) Tx() sdk.Tx {
-	return i.currentTx
+// Tx returns the current transaction from the iterator. GasWanted is left
+// zero, so block selection uses the gas limit the tx declares.
+func (i *EVMMempoolIterator) Tx() mempool.PooledTx {
+	return mempool.PooledTx{Tx: i.currentTx}
 }
 
 // resolveCurrentTx determines the preferred transaction between the EVM and Cosmos
@@ -247,7 +248,7 @@ func (i *EVMMempoolIterator) peekCosmos() (sdk.Tx, *uint256.Int) {
 		return nil, nil
 	}
 
-	tx := i.cosmosIterator.Tx()
+	tx := i.cosmosIterator.Tx().Tx
 	if tx == nil {
 		return nil, nil
 	}

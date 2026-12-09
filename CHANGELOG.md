@@ -4,6 +4,7 @@
 
 ### DEPENDENCIES
 
+- [\#1396](https://github.com/cosmos/evm/pull/1396) Bump `cosmos-sdk` to `v0.55.2`, `cometbft` to `v0.40.1` and `ibc-go` to `v11.2.1-rc.2`. ibc-go now lives at the module path `github.com/lfdt-ibc/ibc-go/v11`, so imports of `github.com/cosmos/ibc-go/v11` must be renamed. Chains must add the `stakingtypes.KeyRotationFeePoolName` module account with `Burner` permission and drop the `x/params` subspace arguments from the SDK module constructors; see the Cosmos SDK v0.55 `UPGRADING.md`.
 - [\#1371](https://github.com/cosmos/evm/pull/1371) Bump `grpc` to `v1.83.2` (GO-2026-6348, GO-2026-6443) and `sonic` to `v1.15.5` for Go 1.27 builds.
 - [\#1345](https://github.com/cosmos/evm/pull/1345) Bump Go to 1.26.10, which adds the `crypto/x509` denylist for the compromised eMudhra intermediate CAs (CVE-2026-111943).
 - [\#1232](https://github.com/cosmos/evm/pull/1232) Bump `ibc-go` to `v11.1.0`.
@@ -11,6 +12,7 @@
 
 ### API-BREAKING
 
+- [\#1396](https://github.com/cosmos/evm/pull/1396) Follow the Cosmos SDK v0.55 `types/mempool` interfaces: `Mempool.Insert` and `NoOpMempool.Insert` take an `InsertOption`, iterators return a `PooledTx` from `Tx()`, and the `SelectBy` callback receives a `PooledTx`. The EVM mempool does not store the ante-reported gas, so block selection keeps using the gas limit each tx declares.
 - [\#1146](https://github.com/cosmos/evm/pull/1146) Remove `EndBlocker` based mempool updates, use `PrepareCheckStater` instead.
 - Remove the RIP-7212 `precompiles/p256` precompile, `crypto/secp256r1`, `StaticPrecompiles.WithP256Precompile` and `P256PrecompileAddress` in favor of go-ethereum's Osaka `P256VERIFY` precompile at the same address, and rename `StaticPrecompiles.WithPraguePrecompiles` to `WithOsakaPrecompiles`. Existing `0x100` entries in `ActiveStaticPrecompiles` remain valid and need no migration.
 
@@ -46,6 +48,7 @@
 
 ### BUG FIXES
 
+- [\#1396](https://github.com/cosmos/evm/pull/1396) Keep a signer's later Cosmos txs in the mempool when a tx whose nonce is already used fails recheck. With Cosmos SDK v0.55, a tx committed at its timeout height fails the timeout check before the sequence check, which evicted its valid successors.
 - [\#1392](https://github.com/cosmos/evm/pull/1392) Stop websocket `eth_subscribe` subscriptions (`newHeads`, `logs`, `newPendingTransactions`) from dropping events: start each subscription when it is created rather than when its goroutine first runs, and fix a lost wake-up in `stream.ReadBlocking` that left a subscriber asleep until the next event.
 - [GHSA-98f2-79f2-3p5p](https://github.com/cosmos/evm/security/advisories/GHSA-98f2-79f2-3p5p) Run the erc20 IBC error-ack/timeout reconversion of native ERC20 coins in a cached context, so a failed conversion leaves the refunded coins with the sender instead of escrowed in the erc20 module account. Cap and charge the reconversion gas on every path; propagate out-of-gas panics when the transaction's remaining gas is below the cap so an underfunded relay fails and can be retried.
 - (state-breaking) Use the Osaka precompile set: MODEXP enforces the EIP-7823 input bound and EIP-7883 pricing, and `P256VERIFY` (EIP-7951) is always available at `0x100` for 6900 gas, including after calls to other precompiles.

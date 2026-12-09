@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -54,12 +55,12 @@ func TestMempool_Reserver(t *testing.T) {
 
 	// insert eth tx from account0
 	ethTx := createMsgEthereumTx(t, txConfig, accountKey, 0, big.NewInt(1e8))
-	err := mp.Insert(context.Background(), ethTx)
+	err := mp.Insert(context.Background(), ethTx, mempooltypes.InsertOption{})
 	require.NoError(t, err)
 
 	// insert cosmos tx from acount0, should error
 	cosmosTx := createTestCosmosTx(t, txConfig, accountKey, 0)
-	err = mp.Insert(context.Background(), cosmosTx)
+	err = mp.Insert(context.Background(), cosmosTx, mempooltypes.InsertOption{})
 	require.ErrorIs(t, err, reserver.ErrAlreadyReserved)
 
 	// remove the eth tx
@@ -70,19 +71,19 @@ func TestMempool_Reserver(t *testing.T) {
 	require.Equal(t, 0, mp.CountTx())
 
 	// should be able to insert the cosmos tx now
-	err = mp.Insert(context.Background(), cosmosTx)
+	err = mp.Insert(context.Background(), cosmosTx, mempooltypes.InsertOption{})
 	require.NoError(t, err)
 
 	// should be able to send another tx from the same account to the same pool.
 	cosmosTx2 := createTestCosmosTx(t, txConfig, accountKey, 1)
-	err = mp.Insert(context.Background(), cosmosTx2)
+	err = mp.Insert(context.Background(), cosmosTx2, mempooltypes.InsertOption{})
 	require.NoError(t, err)
 
 	// there should be 2 txs at this point
 	require.Equal(t, 2, mp.CountTx())
 
 	// eth tx should now fail.
-	err = mp.Insert(context.Background(), ethTx)
+	err = mp.Insert(context.Background(), ethTx, mempooltypes.InsertOption{})
 	require.ErrorIs(t, err, reserver.ErrAlreadyReserved)
 }
 
@@ -94,22 +95,22 @@ func TestMempool_ReserverMultiSigner(t *testing.T) {
 
 	// insert eth tx from account0
 	ethTx := createMsgEthereumTx(t, txConfig, accountKey, 0, big.NewInt(1e8))
-	err := mp.Insert(context.Background(), ethTx)
+	err := mp.Insert(context.Background(), ethTx, mempooltypes.InsertOption{})
 	require.NoError(t, err)
 
 	// inserting accounts 1 & 2 should be fine.
 	cosmosTx := createTestMultiSignerCosmosTx(t, txConfig, accounts[1].key, accounts[2].key)
-	err = mp.Insert(context.Background(), cosmosTx)
+	err = mp.Insert(context.Background(), cosmosTx, mempooltypes.InsertOption{})
 	require.NoError(t, err)
 
 	// submitting account1 key should fail, since it was part of the signer group in the cosmos tx.
 	ethTx2 := createMsgEthereumTx(t, txConfig, accounts[1].key, 1, big.NewInt(1e8))
-	err = mp.Insert(context.Background(), ethTx2)
+	err = mp.Insert(context.Background(), ethTx2, mempooltypes.InsertOption{})
 	require.ErrorIs(t, err, reserver.ErrAlreadyReserved)
 
 	// account 0 already has ethTx in pool, should fail.
 	comsosTx := createTestMultiSignerCosmosTx(t, txConfig, accounts[3].key, accounts[0].key)
-	err = mp.Insert(context.Background(), comsosTx)
+	err = mp.Insert(context.Background(), comsosTx, mempooltypes.InsertOption{})
 	require.ErrorIs(t, err, reserver.ErrAlreadyReserved)
 }
 
@@ -119,10 +120,10 @@ func TestMempool_ReserverFeeGranter(t *testing.T) {
 		granter, grantee := s.accounts[0], s.accounts[1]
 
 		ethTx := createMsgEthereumTx(t, s.txConfig, granter.key, 0, big.NewInt(1e8))
-		require.NoError(t, mp.Insert(context.Background(), ethTx))
+		require.NoError(t, mp.Insert(context.Background(), ethTx, mempooltypes.InsertOption{}))
 
 		grantedTx := createTestFeeGrantedCosmosTx(t, s.txConfig, grantee.key, granter.address, 1000000)
-		require.ErrorIs(t, mp.Insert(context.Background(), grantedTx), reserver.ErrAlreadyReserved)
+		require.ErrorIs(t, mp.Insert(context.Background(), grantedTx, mempooltypes.InsertOption{}), reserver.ErrAlreadyReserved)
 		require.Equal(t, 1, mp.CountTx())
 	})
 
@@ -131,10 +132,10 @@ func TestMempool_ReserverFeeGranter(t *testing.T) {
 		granter, grantee := s.accounts[0], s.accounts[1]
 
 		grantedTx := createTestFeeGrantedCosmosTx(t, s.txConfig, grantee.key, granter.address, 1000000)
-		require.NoError(t, mp.Insert(context.Background(), grantedTx))
+		require.NoError(t, mp.Insert(context.Background(), grantedTx, mempooltypes.InsertOption{}))
 
 		ethTx := createMsgEthereumTx(t, s.txConfig, granter.key, 0, big.NewInt(1e8))
-		require.ErrorIs(t, mp.Insert(context.Background(), ethTx), reserver.ErrAlreadyReserved)
+		require.ErrorIs(t, mp.Insert(context.Background(), ethTx, mempooltypes.InsertOption{}), reserver.ErrAlreadyReserved)
 		require.Equal(t, 1, mp.CountTx())
 	})
 
@@ -143,7 +144,7 @@ func TestMempool_ReserverFeeGranter(t *testing.T) {
 		granter, grantee := s.accounts[0], s.accounts[1]
 
 		grantedTx := createTestFeeGrantedCosmosTx(t, s.txConfig, grantee.key, granter.address, 1000000)
-		require.NoError(t, mp.Insert(context.Background(), grantedTx))
+		require.NoError(t, mp.Insert(context.Background(), grantedTx, mempooltypes.InsertOption{}))
 
 		s.cosmosRechecker.SetCosmosRecheck(func(ctx sdk.Context, _ sdk.Tx) (sdk.Context, error) {
 			return ctx, errors.New("fee granter can no longer pay")
@@ -152,7 +153,7 @@ func TestMempool_ReserverFeeGranter(t *testing.T) {
 		require.Equal(t, 0, mp.CountTx())
 
 		ethTx := createMsgEthereumTx(t, s.txConfig, granter.key, 0, big.NewInt(1e8))
-		require.NoError(t, mp.Insert(context.Background(), ethTx))
+		require.NoError(t, mp.Insert(context.Background(), ethTx, mempooltypes.InsertOption{}))
 	})
 
 	t.Run("granter is released when the cosmos tx is replaced", func(t *testing.T) {
@@ -160,19 +161,19 @@ func TestMempool_ReserverFeeGranter(t *testing.T) {
 		granter, grantee := s.accounts[0], s.accounts[1]
 
 		grantedTx := createTestFeeGrantedCosmosTx(t, s.txConfig, grantee.key, granter.address, 1000000)
-		require.NoError(t, mp.Insert(context.Background(), grantedTx))
+		require.NoError(t, mp.Insert(context.Background(), grantedTx, mempooltypes.InsertOption{}))
 
 		// same signer and sequence, higher fee, no fee granter
 		replacement := createTestFeeGrantedCosmosTx(t, s.txConfig, grantee.key, common.Address{}, 2000000)
-		require.NoError(t, mp.Insert(context.Background(), replacement))
+		require.NoError(t, mp.Insert(context.Background(), replacement, mempooltypes.InsertOption{}))
 		require.Equal(t, 1, mp.CountTx())
 
 		ethTx := createMsgEthereumTx(t, s.txConfig, granter.key, 0, big.NewInt(1e8))
-		require.NoError(t, mp.Insert(context.Background(), ethTx))
+		require.NoError(t, mp.Insert(context.Background(), ethTx, mempooltypes.InsertOption{}))
 
 		// the grantee is still reserved by its replacement tx
 		granteeEthTx := createMsgEthereumTx(t, s.txConfig, grantee.key, 0, big.NewInt(1e8))
-		require.ErrorIs(t, mp.Insert(context.Background(), granteeEthTx), reserver.ErrAlreadyReserved)
+		require.ErrorIs(t, mp.Insert(context.Background(), granteeEthTx, mempooltypes.InsertOption{}), reserver.ErrAlreadyReserved)
 	})
 }
 
@@ -232,7 +233,7 @@ func TestMempool_ReapPromoteDemotePromote(t *testing.T) {
 	// Account 0: Insert 3 sequential transactions (nonce 0, 1, 2) - should all go to pending
 	for nonce := uint64(0); nonce < 3; nonce++ {
 		tx := createMsgEthereumTx(t, txConfig, accounts[0].key, nonce, big.NewInt(1e8))
-		err := mp.Insert(sdk.Context{}.WithContext(context.Background()), tx)
+		err := mp.Insert(sdk.Context{}.WithContext(context.Background()), tx, mempooltypes.InsertOption{})
 		require.NoError(t, err, "failed to insert pending tx for account 0, nonce %d", nonce)
 	}
 
@@ -289,7 +290,7 @@ func TestMempool_ReapPromoteDemotePromote(t *testing.T) {
 	// re submit tx 1 to the mempool to fill the nonce gap, since this is
 	// now a new valid txn, it should be returned by reap again
 	tx := createMsgEthereumTx(t, txConfig, accounts[0].key, 1, big.NewInt(1e8))
-	err = mp.Insert(sdk.Context{}.WithContext(context.Background()), tx)
+	err = mp.Insert(sdk.Context{}.WithContext(context.Background()), tx, mempooltypes.InsertOption{})
 	require.NoError(t, err, "failed to insert pending tx for account 0, nonce %d", 1)
 
 	// sync the pool tx 1 and 2 should now be promoted to pending
@@ -331,7 +332,7 @@ func TestMempool_QueueInvalidWhenUsingPendingState(t *testing.T) {
 	account := accounts[0]
 	gasPrice := (account.initialBalance - txValue) / txGasLimit // assuming they divide evenly
 	pendingTx := createMsgEthereumTx(t, txConfig, accounts[0].key, 0, new(big.Int).SetUint64(gasPrice))
-	require.NoError(t, mp.Insert(sdk.Context{}.WithContext(context.Background()), pendingTx))
+	require.NoError(t, mp.Insert(sdk.Context{}.WithContext(context.Background()), pendingTx, mempooltypes.InsertOption{}))
 	require.NoError(t, mp.GetTxPool().Sync())
 
 	pending, queued := legacyPool.ContentFrom(account.address)
@@ -352,7 +353,7 @@ func TestMempool_QueueInvalidWhenUsingPendingState(t *testing.T) {
 	// it to be rechecked again and dropped.
 
 	queuedTx := createMsgEthereumTx(t, txConfig, accounts[0].key, 2, new(big.Int).SetUint64(100))
-	require.Error(t, mp.Insert(sdk.Context{}.WithContext(context.Background()), queuedTx))
+	require.Error(t, mp.Insert(sdk.Context{}.WithContext(context.Background()), queuedTx, mempooltypes.InsertOption{}))
 
 	pending, queued = legacyPool.ContentFrom(account.address)
 	require.Len(t, pending, 1)
@@ -378,7 +379,7 @@ func TestMempool_ReapPromoteDemoteReap(t *testing.T) {
 
 	// insert a single tx for an account at nonce 0
 	tx := createMsgEthereumTx(t, txConfig, accounts[0].key, 0, big.NewInt(1e8))
-	require.NoError(t, mp.Insert(sdk.Context{}.WithContext(context.Background()), tx))
+	require.NoError(t, mp.Insert(sdk.Context{}.WithContext(context.Background()), tx, mempooltypes.InsertOption{}))
 
 	// wait for another reset to make sure the pool processes the above
 	// txn into pending
@@ -415,7 +416,7 @@ func TestMempool_ReapPromoteDemoteReap(t *testing.T) {
 	// insert the same tx again and make sure the tx can still be returned
 	// from the next call to reap
 	tx = createMsgEthereumTx(t, txConfig, accounts[0].key, 0, big.NewInt(1e8))
-	require.NoError(t, mp.Insert(sdk.Context{}.WithContext(context.Background()), tx))
+	require.NoError(t, mp.Insert(sdk.Context{}.WithContext(context.Background()), tx, mempooltypes.InsertOption{}))
 
 	// sync the pool to make sure its promoted to pending
 	require.NoError(t, mp.GetTxPool().Sync())
@@ -446,11 +447,11 @@ func TestMempool_ReapNewBlock(t *testing.T) {
 	require.NoError(t, mp.GetTxPool().Sync())
 
 	tx0 := createMsgEthereumTx(t, txConfig, accounts[0].key, 0, big.NewInt(1e8))
-	require.NoError(t, mp.Insert(sdk.Context{}.WithContext(context.Background()), tx0))
+	require.NoError(t, mp.Insert(sdk.Context{}.WithContext(context.Background()), tx0, mempooltypes.InsertOption{}))
 	tx1 := createMsgEthereumTx(t, txConfig, accounts[0].key, 1, big.NewInt(1e8))
-	require.NoError(t, mp.Insert(sdk.Context{}.WithContext(context.Background()), tx1))
+	require.NoError(t, mp.Insert(sdk.Context{}.WithContext(context.Background()), tx1, mempooltypes.InsertOption{}))
 	tx2 := createMsgEthereumTx(t, txConfig, accounts[0].key, 2, big.NewInt(1e8))
-	require.NoError(t, mp.Insert(sdk.Context{}.WithContext(context.Background()), tx2))
+	require.NoError(t, mp.Insert(sdk.Context{}.WithContext(context.Background()), tx2, mempooltypes.InsertOption{}))
 
 	// wait for another reset to make sure the pool processes the above
 	// txns into pending
@@ -517,7 +518,7 @@ func TestMempool_CosmosNonceAdvanceDropsStaleEVM(t *testing.T) {
 	// seed the pool with two pending EVM txs at nonces 0 and 1
 	for nonce := uint64(0); nonce < 2; nonce++ {
 		tx := createMsgEthereumTx(t, txConfig, account.key, nonce, big.NewInt(1e8))
-		require.NoError(t, mp.Insert(context.Background(), tx))
+		require.NoError(t, mp.Insert(context.Background(), tx, mempooltypes.InsertOption{}))
 	}
 	require.NoError(t, mp.GetTxPool().Sync())
 
@@ -561,13 +562,13 @@ func TestMempool_InsertRejectsUnderpricedEVMTx(t *testing.T) {
 
 	// Base fee is mocked at 1e8 (see setupMempool). 1e7 is below it.
 	underpriced := createMsgEthereumTx(t, txConfig, accounts[0].key, 0, big.NewInt(1e7))
-	err := mp.Insert(context.Background(), underpriced)
+	err := mp.Insert(context.Background(), underpriced, mempooltypes.InsertOption{})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "insufficient fee")
 
 	// A tx priced at the base fee is accepted.
 	priced := createMsgEthereumTx(t, txConfig, accounts[0].key, 0, big.NewInt(1e8))
-	require.NoError(t, mp.Insert(context.Background(), priced))
+	require.NoError(t, mp.Insert(context.Background(), priced, mempooltypes.InsertOption{}))
 }
 
 func TestMempool_InsertMultiMsgCosmosTx(t *testing.T) {
@@ -624,7 +625,7 @@ func TestMempool_InsertMultiMsgCosmosTx(t *testing.T) {
 	transientKey := storetypes.NewTransientStoreKey("transient_test")
 	ctx := testutil.DefaultContext(storeKey, transientKey)
 
-	require.NoError(t, mp.Insert(ctx, multiMsgTx))
+	require.NoError(t, mp.Insert(ctx, multiMsgTx, mempooltypes.InsertOption{}))
 	require.Equal(t, 1, mp.CountTx(), "expected a single tx to be in the mempool")
 
 	txs, err := mp.ReapNewValidTxs(0, 0)
@@ -652,7 +653,7 @@ func TestMempool_InsertSynchronous(t *testing.T) {
 	// Insert a transaction using the synchronous Insert method
 	// This should wait for the transaction to be added to the pool before returning
 	tx := createMsgEthereumTx(t, txConfig, accounts[0].key, 0, big.NewInt(1e8))
-	err = mp.Insert(sdk.Context{}.WithContext(context.Background()), tx)
+	err = mp.Insert(sdk.Context{}.WithContext(context.Background()), tx, mempooltypes.InsertOption{})
 	require.NoError(t, err)
 
 	// After Insert returns, the transaction should already be in the pool
@@ -665,7 +666,7 @@ func TestMempool_InsertSynchronous(t *testing.T) {
 	// Account balance is 100000000000100, so set gas price extremely high
 	excessiveGasPrice := new(big.Int).SetUint64(accounts[0].initialBalance * 100)
 	tx = createMsgEthereumTx(t, txConfig, accounts[0].key, 0, excessiveGasPrice)
-	err = mp.Insert(sdk.Context{}.WithContext(context.Background()), tx)
+	err = mp.Insert(sdk.Context{}.WithContext(context.Background()), tx, mempooltypes.InsertOption{})
 
 	// The synchronous Insert should return the error from the tx pool
 	require.Error(t, err, "Insert should return error when tx pool rejects transaction")
@@ -696,7 +697,7 @@ func TestMempool_InsertRejectsZeroMessageTx(t *testing.T) {
 	transientKey := storetypes.NewTransientStoreKey("transient_test")
 	ctx := testutil.DefaultContext(storeKey, transientKey)
 
-	err = mp.Insert(ctx, zeroMsgTx)
+	err = mp.Insert(ctx, zeroMsgTx, mempooltypes.InsertOption{})
 	require.ErrorIs(t, err, mempool.ErrNoMessages)
 	require.Equal(t, 0, mp.CountTx(), "expected no txs to be in the mempool")
 
@@ -736,7 +737,7 @@ func TestMempool_InsertRejectsInvalidBasicMsgTx(t *testing.T) {
 	transientKey := storetypes.NewTransientStoreKey("transient_test")
 	ctx := testutil.DefaultContext(storeKey, transientKey)
 
-	err = mp.Insert(ctx, invalidMsgTx)
+	err = mp.Insert(ctx, invalidMsgTx, mempooltypes.InsertOption{})
 	require.ErrorContains(t, err, "cannot mint a non-positive amount")
 	require.Equal(t, 0, mp.CountTx(), "expected no txs to be in the mempool")
 
@@ -786,7 +787,7 @@ func TestMempool_InsertMultiMsgEthereumTx(t *testing.T) {
 	transientKey := storetypes.NewTransientStoreKey("transient_test")
 	ctx := testutil.DefaultContext(storeKey, transientKey)
 
-	err = mp.Insert(ctx, multiMsgTx)
+	err = mp.Insert(ctx, multiMsgTx, mempooltypes.InsertOption{})
 	require.ErrorIs(t, err, mempool.ErrMultiMsgEthereumTransaction)
 	require.Equal(t, 0, mp.CountTx(), "expected no txs to be in the mempool")
 
@@ -854,6 +855,29 @@ func (s *testMempoolDependencies) AdvanceNonce(t *testing.T, addr common.Address
 		Nonce:   newNonce,
 		Balance: uint256.NewInt(1e18),
 	}).Maybe()
+}
+
+// PanicOnAccountRead makes GetAccount for addr panic, to exercise the
+// recover paths that read account state.
+func (s *testMempoolDependencies) PanicOnAccountRead(t *testing.T, addr common.Address) *atomic.Int32 {
+	t.Helper()
+	var toUnset []*mock.Call
+	for _, c := range s.vmKeeper.ExpectedCalls {
+		if c.Method == "GetAccount" && len(c.Arguments) >= 2 {
+			if a, ok := c.Arguments[1].(common.Address); ok && a == addr {
+				toUnset = append(toUnset, c)
+			}
+		}
+	}
+	for _, c := range toUnset {
+		c.Unset()
+	}
+	reads := &atomic.Int32{}
+	s.vmKeeper.On("GetAccount", mock.Anything, addr).Run(func(mock.Arguments) {
+		reads.Add(1)
+		panic("account read failed")
+	}).Return((*statedb.Account)(nil)).Maybe()
+	return reads
 }
 
 // InstallNonceCheckingRechecker wires the EVM rechecker to reject txs whose
@@ -1242,11 +1266,11 @@ func TestStaleNonceHandling(t *testing.T) {
 
 			for _, n := range tc.seedNonces {
 				tx := createMsgEthereumTx(t, txConfig, target.key, n, big.NewInt(1e8))
-				require.NoError(t, mp.Insert(context.Background(), tx))
+				require.NoError(t, mp.Insert(context.Background(), tx, mempooltypes.InsertOption{}))
 			}
 			for _, n := range tc.seedQueuedNonces {
 				tx := createMsgEthereumTx(t, txConfig, target.key, n, big.NewInt(1e8))
-				require.NoError(t, mp.Insert(context.Background(), tx))
+				require.NoError(t, mp.Insert(context.Background(), tx, mempooltypes.InsertOption{}))
 			}
 			require.NoError(t, mp.GetTxPool().Sync())
 
