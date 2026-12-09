@@ -519,6 +519,7 @@ func TestMempool_Recheck(t *testing.T) {
 		insertTxs      []accountTx
 		failTxs        []accountTx
 		committed      []accountTx // account sequences advanced past these nonces before the recheck
+		panicAccounts  []int       // accounts whose account read panics during recheck
 		expectedRemain []accountTx
 	}{
 		{
@@ -538,6 +539,22 @@ func TestMempool_Recheck(t *testing.T) {
 				{account: 0, nonce: 1},
 				{account: 0, nonce: 2},
 			},
+		},
+		{
+			name: "account read panics - evicts higher nonces",
+			insertTxs: []accountTx{
+				{account: 0, nonce: 0},
+				{account: 0, nonce: 1},
+				{account: 0, nonce: 2},
+			},
+			failTxs: []accountTx{
+				{account: 0, nonce: 0},
+			},
+			committed: []accountTx{
+				{account: 0, nonce: 0},
+			},
+			panicAccounts:  []int{0},
+			expectedRemain: []accountTx{},
 		},
 		{
 			name: "single account middle nonce fails - removes it and higher nonces",
@@ -687,11 +704,18 @@ func TestMempool_Recheck(t *testing.T) {
 			for _, c := range tc.committed {
 				s.AdvanceNonce(t, accounts[c.account].address, c.nonce+1)
 			}
+			var panicReads []*atomic.Int32
+			for _, a := range tc.panicAccounts {
+				panicReads = append(panicReads, s.PanicOnAccountRead(t, accounts[a].address))
+			}
 
 			mp.RecheckCosmosTxs(testHeader(1))
 
 			require.Equal(t, len(tc.expectedRemain), mp.CountTx(),
 				"expected %d txs to remain, got %d", len(tc.expectedRemain), mp.CountTx())
+			for _, reads := range panicReads {
+				require.Positive(t, reads.Load(), "expected the panicking account read to run")
+			}
 		})
 	}
 }

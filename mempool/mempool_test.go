@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -854,6 +855,29 @@ func (s *testMempoolDependencies) AdvanceNonce(t *testing.T, addr common.Address
 		Nonce:   newNonce,
 		Balance: uint256.NewInt(1e18),
 	}).Maybe()
+}
+
+// PanicOnAccountRead makes GetAccount for addr panic, to exercise the
+// recover paths that read account state.
+func (s *testMempoolDependencies) PanicOnAccountRead(t *testing.T, addr common.Address) *atomic.Int32 {
+	t.Helper()
+	var toUnset []*mock.Call
+	for _, c := range s.vmKeeper.ExpectedCalls {
+		if c.Method == "GetAccount" && len(c.Arguments) >= 2 {
+			if a, ok := c.Arguments[1].(common.Address); ok && a == addr {
+				toUnset = append(toUnset, c)
+			}
+		}
+	}
+	for _, c := range toUnset {
+		c.Unset()
+	}
+	reads := &atomic.Int32{}
+	s.vmKeeper.On("GetAccount", mock.Anything, addr).Run(func(mock.Arguments) {
+		reads.Add(1)
+		panic("account read failed")
+	}).Return((*statedb.Account)(nil)).Maybe()
+	return reads
 }
 
 // InstallNonceCheckingRechecker wires the EVM rechecker to reject txs whose

@@ -48,6 +48,7 @@
 
 ### BUG FIXES
 
+- [\#1396](https://github.com/cosmos/evm/pull/1396) Keep a signer's later Cosmos txs in the mempool when a tx whose nonce is already used fails recheck. With Cosmos SDK v0.55, a tx committed at its timeout height fails the timeout check before the sequence check, which evicted its valid successors.
 - [\#1392](https://github.com/cosmos/evm/pull/1392) Stop websocket `eth_subscribe` subscriptions (`newHeads`, `logs`, `newPendingTransactions`) from dropping events: start each subscription when it is created rather than when its goroutine first runs, and fix a lost wake-up in `stream.ReadBlocking` that left a subscriber asleep until the next event.
 - [GHSA-98f2-79f2-3p5p](https://github.com/cosmos/evm/security/advisories/GHSA-98f2-79f2-3p5p) Run the erc20 IBC error-ack/timeout reconversion of native ERC20 coins in a cached context, so a failed conversion leaves the refunded coins with the sender instead of escrowed in the erc20 module account. Cap and charge the reconversion gas on every path; propagate out-of-gas panics when the transaction's remaining gas is below the cap so an underfunded relay fails and can be retried.
 - (state-breaking) Use the Osaka precompile set: MODEXP enforces the EIP-7823 input bound and EIP-7883 pricing, and `P256VERIFY` (EIP-7951) is always available at `0x100` for 6900 gas, including after calls to other precompiles.
