@@ -183,7 +183,7 @@ func collectGenFiles(cfg Config, vals []*Validator, outputDir string) error {
 		}
 
 		// overwrite each validator's genesis file to have a canonical genesis time
-		if err := genutil.ExportGenesisFileWithTime(genFile, cfg.ChainID, nil, appState, genTime); err != nil {
+		if err := genutil.ExportGenesisFileWithTime(genFile, genutiltypes.NewAppGenesisWithVersion(cfg.ChainID, appState), genTime); err != nil {
 			return err
 		}
 	}

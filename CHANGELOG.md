@@ -4,6 +4,7 @@
 
 ### DEPENDENCIES
 
+- Bump `cosmos-sdk` to `v0.55.2`, `cometbft` to `v0.40.1` and `ibc-go` to `v11.2.1-rc.2`. ibc-go now lives at the module path `github.com/lfdt-ibc/ibc-go/v11`, so imports of `github.com/cosmos/ibc-go/v11` must be renamed. Chains must add the `stakingtypes.KeyRotationFeePoolName` module account with `Burner` permission and drop the `x/params` subspace arguments from the SDK module constructors; see the Cosmos SDK v0.55 `UPGRADING.md`.
 - [\#1371](https://github.com/cosmos/evm/pull/1371) Bump `grpc` to `v1.83.2` (GO-2026-6348, GO-2026-6443) and `sonic` to `v1.15.5` for Go 1.27 builds.
 - [\#1345](https://github.com/cosmos/evm/pull/1345) Bump Go to 1.26.10, which adds the `crypto/x509` denylist for the compromised eMudhra intermediate CAs (CVE-2026-111943).
 - [\#1232](https://github.com/cosmos/evm/pull/1232) Bump `ibc-go` to `v11.1.0`.
@@ -11,6 +12,7 @@
 
 ### API-BREAKING
 
+- Follow the Cosmos SDK v0.55 `types/mempool` interfaces: `Mempool.Insert` and `NoOpMempool.Insert` take an `InsertOption`, iterators return a `PooledTx` from `Tx()`, and the `SelectBy` callback receives a `PooledTx`. The EVM mempool does not store the ante-reported gas, so block selection keeps using the gas limit each tx declares.
 - [\#1146](https://github.com/cosmos/evm/pull/1146) Remove `EndBlocker` based mempool updates, use `PrepareCheckStater` instead.
 - Remove the RIP-7212 `precompiles/p256` precompile, `crypto/secp256r1`, `StaticPrecompiles.WithP256Precompile` and `P256PrecompileAddress` in favor of go-ethereum's Osaka `P256VERIFY` precompile at the same address, and rename `StaticPrecompiles.WithPraguePrecompiles` to `WithOsakaPrecompiles`. Existing `0x100` entries in `ActiveStaticPrecompiles` remain valid and need no migration.
 

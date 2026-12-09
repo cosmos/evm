@@ -91,11 +91,11 @@ func NewCosmosTransactionsByPriceAndNonce(
 	}
 }
 
-func (t *CosmosTransactionsByPriceAndNonce) Tx() sdk.Tx {
+func (t *CosmosTransactionsByPriceAndNonce) Tx() sdkmempool.PooledTx {
 	if len(t.heads) == 0 {
-		return nil
+		return sdkmempool.PooledTx{}
 	}
-	return t.heads[0].tx.tx
+	return sdkmempool.PooledTx{Tx: t.heads[0].tx.tx}
 }
 
 func (t *CosmosTransactionsByPriceAndNonce) Next() sdkmempool.Iterator {

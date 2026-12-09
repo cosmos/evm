@@ -214,7 +214,7 @@ func (m *RecheckMempool) Insert(_ context.Context, tx sdk.Tx) (err error) {
 		return fmt.Errorf("ante handler failed: %w", err)
 	}
 
-	if err := m.ExtMempool.Insert(ctx, tx); err != nil {
+	if err := m.ExtMempool.Insert(ctx, tx, sdkmempool.InsertOption{}); err != nil {
 		return err
 	}
 
@@ -469,7 +469,7 @@ func (m *RecheckMempool) runRecheck(done chan struct{}, newHead *ethtypes.Header
 			return
 		}
 
-		txn := iter.Tx()
+		txn := iter.Tx().Tx
 		if txn == nil {
 			break
 		}
