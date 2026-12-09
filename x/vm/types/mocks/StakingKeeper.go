@@ -170,6 +170,26 @@ func (_m *StakingKeeper) ValidatorAddressCodec() address.Codec {
 	return r0
 }
 
+// ConsensusAddressCodec provides a mock function with given fields:
+func (_m *StakingKeeper) ConsensusAddressCodec() address.Codec {
+	ret := _m.Called()
+
+	if len(ret) == 0 {
+		panic("no return value specified for ConsensusAddressCodec")
+	}
+
+	var r0 address.Codec
+	if rf, ok := ret.Get(0).(func() address.Codec); ok {
+		r0 = rf()
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(address.Codec)
+		}
+	}
+
+	return r0
+}
+
 // NewStakingKeeper creates a new instance of StakingKeeper. It also registers a testing interface on the mock and a cleanup function to assert the mocks expectations.
 // The first argument is typically a *testing.T value.
 func NewStakingKeeper(t interface {
