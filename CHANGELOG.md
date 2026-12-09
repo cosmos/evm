@@ -9,6 +9,10 @@
 - [\#1232](https://github.com/cosmos/evm/pull/1232) Bump `ibc-go` to `v11.1.0`.
 - [\#1250](https://github.com/cosmos/evm/pull/1250) Require Node.js `>=22` to compile the Solidity contracts and run the JavaScript test suites (`contracts/`, `tests/contracts/`, `tests/evm-tools-compatibility/*`).
 
+### STATE BREAKING
+
+- [\#1380](https://github.com/cosmos/evm/pull/1380) ICS20 precompile: `denoms` returns an error instead of panicking on a reverse page request whose key is the last stored denom key, so the call reverts (and a calling contract can catch it) instead of failing the whole transaction. The gas used by the store reads before the error is still charged.
+
 ### API-BREAKING
 
 - [\#1146](https://github.com/cosmos/evm/pull/1146) Remove `EndBlocker` based mempool updates, use `PrepareCheckStater` instead.
