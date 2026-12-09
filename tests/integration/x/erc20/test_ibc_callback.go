@@ -7,11 +7,6 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core"
-	transfertypes "github.com/lfdt-ibc/ibc-go/v11/modules/apps/transfer/types"
-	clienttypes "github.com/lfdt-ibc/ibc-go/v11/modules/core/02-client/types"
-	channeltypes "github.com/lfdt-ibc/ibc-go/v11/modules/core/04-channel/types"
-	ibcgotesting "github.com/lfdt-ibc/ibc-go/v11/testing"
-	ibcmock "github.com/lfdt-ibc/ibc-go/v11/testing/mock"
 	"github.com/stretchr/testify/mock"
 
 	evm "github.com/cosmos/evm"
@@ -24,6 +19,11 @@ import (
 	erc20mocks "github.com/cosmos/evm/x/erc20/types/mocks"
 	"github.com/cosmos/evm/x/vm/statedb"
 	evmtypes "github.com/cosmos/evm/x/vm/types"
+	transfertypes "github.com/cosmos/ibc-go/v11/modules/apps/transfer/types"
+	clienttypes "github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
+	channeltypes "github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
+	ibcgotesting "github.com/cosmos/ibc-go/v11/testing"
+	ibcmock "github.com/cosmos/ibc-go/v11/testing/mock"
 
 	"cosmossdk.io/math"
 

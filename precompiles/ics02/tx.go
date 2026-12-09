@@ -8,11 +8,12 @@ import (
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/core/vm"
-	clienttypes "github.com/lfdt-ibc/ibc-go/v11/modules/core/02-client/types"
-	commitmenttypesv2 "github.com/lfdt-ibc/ibc-go/v11/modules/core/23-commitment/types/v2"
-	host "github.com/lfdt-ibc/ibc-go/v11/modules/core/24-host"
-	ibcerrors "github.com/lfdt-ibc/ibc-go/v11/modules/core/errors"
-	ibcexported "github.com/lfdt-ibc/ibc-go/v11/modules/core/exported"
+
+	clienttypes "github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
+	commitmenttypesv2 "github.com/cosmos/ibc-go/v11/modules/core/23-commitment/types/v2"
+	host "github.com/cosmos/ibc-go/v11/modules/core/24-host"
+	ibcerrors "github.com/cosmos/ibc-go/v11/modules/core/errors"
+	ibcexported "github.com/cosmos/ibc-go/v11/modules/core/exported"
 
 	errorsmod "cosmossdk.io/errors"
 

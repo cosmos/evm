@@ -4,7 +4,7 @@
 
 ### DEPENDENCIES
 
-- [\#1396](https://github.com/cosmos/evm/pull/1396) Bump `cosmos-sdk` to `v0.55.2`, `cometbft` to `v0.40.1` and `ibc-go` to `v11.2.1-rc.2`. ibc-go now lives at the module path `github.com/lfdt-ibc/ibc-go/v11`, so imports of `github.com/cosmos/ibc-go/v11` must be renamed. Chains must add the `stakingtypes.KeyRotationFeePoolName` module account with `Burner` permission and drop the `x/params` subspace arguments from the SDK module constructors; see the Cosmos SDK v0.55 `UPGRADING.md`.
+- [\#1396](https://github.com/cosmos/evm/pull/1396) Bump `cosmos-sdk` to `v0.55.2`, `cometbft` to `v0.40.1` and `ibc-go` to `v11.3.0`. Chains must add the `stakingtypes.KeyRotationFeePoolName` module account with `Burner` permission and drop the `x/params` subspace arguments from the SDK module constructors; see the Cosmos SDK v0.55 `UPGRADING.md`.
 - [\#1371](https://github.com/cosmos/evm/pull/1371) Bump `grpc` to `v1.83.2` (GO-2026-6348, GO-2026-6443) and `sonic` to `v1.15.5` for Go 1.27 builds.
 - [\#1345](https://github.com/cosmos/evm/pull/1345) Bump Go to 1.26.10, which adds the `crypto/x509` denylist for the compromised eMudhra intermediate CAs (CVE-2026-111943).
 - [\#1232](https://github.com/cosmos/evm/pull/1232) Bump `ibc-go` to `v11.1.0`.
