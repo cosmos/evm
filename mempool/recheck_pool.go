@@ -528,6 +528,16 @@ func (m *RecheckMempool) runRecheck(done chan struct{}, newHead *ethtypes.Header
 				errors.Is(err, sdkerrors.ErrTxTimeoutHeight) ||
 				errors.Is(err, sdkerrors.ErrTxTimeout) {
 				keepFuturesOnError = true
+			} else {
+				// a tx whose sequence is below every signer's account sequence
+				// was already committed, so the signers' later txs have no
+				// nonce gap. keep them whatever the error: an ante check that
+				// runs before the sequence check can fail a committed tx with
+				// an error other than ErrWrongSequence. read the sequences
+				// from a fresh branch, since the failed ante run may have
+				// written to ctx.
+				committedCtx, _ := m.rechecker.GetContext()
+				keepFuturesOnError = m.sequencesCommitted(committedCtx, signers)
 			}
 		}
 
@@ -568,6 +578,25 @@ func (m *RecheckMempool) runRecheck(done chan struct{}, newHead *ethtypes.Header
 		}
 	}
 	txsRemoved = len(removeTxs)
+}
+
+// sequencesCommitted reports whether every signer's sequence in the tx is
+// below that signer's account sequence in ctx, meaning the tx was already
+// committed.
+func (m *RecheckMempool) sequencesCommitted(ctx sdk.Context, signers []sdkmempool.SignerData) bool {
+	if len(signers) == 0 {
+		return false
+	}
+	for _, s := range signers {
+		if len(s.Signer) != common.AddressLength {
+			return false
+		}
+		acc := m.blockchain.vmKeeper.GetAccount(ctx, common.BytesToAddress(s.Signer))
+		if acc == nil || s.Sequence >= acc.Nonce {
+			return false
+		}
+	}
+	return true
 }
 
 // markTxRechecked adds a tx into the height synced cosmos tx store.
