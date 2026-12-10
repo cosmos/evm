@@ -1,6 +1,6 @@
 module github.com/cosmos/evm/tests/systemtests
 
-go 1.26.11
+go 1.26.12
 
 require (
 	cosmossdk.io/math v1.5.3
@@ -66,7 +66,7 @@ require (
 	github.com/cosmos/gogogateway v1.2.0 // indirect
 	github.com/cosmos/gogoproto v1.7.2 // indirect
 	github.com/cosmos/iavl v1.2.9 // indirect
-	github.com/cosmos/ibc-go/v11 v11.2.1-0.20261209184401-42ee0590dd91 // indirect
+	github.com/cosmos/ibc-go/v11 v11.2.1-0.20261210030155-d4f0395dcae8 // indirect
 	github.com/cosmos/ics23/go v0.11.0 // indirect
 	github.com/cosmos/ledger-cosmos-go v1.0.1 // indirect
 	github.com/crate-crypto/go-eth-kzg v1.5.0 // indirect

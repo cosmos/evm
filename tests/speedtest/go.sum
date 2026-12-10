@@ -256,8 +256,8 @@ github.com/cosmos/gogoproto v1.7.2 h1:5G25McIraOC0mRFv9TVO139Uh3OklV2hczr13KKVHC
 github.com/cosmos/gogoproto v1.7.2/go.mod h1:8S7w53P1Y1cHwND64o0BnArT6RmdgIvsBuco6uTllsk=
 github.com/cosmos/iavl v1.2.9 h1:M9rWxqnvnCHb2LmsVLdZ9KGx24ak3q1+xsa/zVWertQ=
 github.com/cosmos/iavl v1.2.9/go.mod h1:AkRxCF6RnCYY6RCBIcHuDcNX+CrITqxY8ORxr2xqpEk=
-github.com/cosmos/ibc-go/v11 v11.2.1-0.20261209184401-42ee0590dd91 h1:BPncNAwK/xxMEApd8891MFFYEgzqD3yLvzd+6v3SwdY=
-github.com/cosmos/ibc-go/v11 v11.2.1-0.20261209184401-42ee0590dd91/go.mod h1:QFz2WTgpqnocpCoVmV4hPy7qcE4fYlrDKnuSptfj69U=
+github.com/cosmos/ibc-go/v11 v11.2.1-0.20261210030155-d4f0395dcae8 h1:a9cdfCx6Bx0GzY5bSnZIvaen4YDv0wbWtEAIETHdWWs=
+github.com/cosmos/ibc-go/v11 v11.2.1-0.20261210030155-d4f0395dcae8/go.mod h1:IjCFrIdUpAGVfkaruqXxqdVD3TWSBBhKxBlBupbS0KM=
 github.com/cosmos/ics23/go v0.11.0 h1:jk5skjT0TqX5e5QJbEnwXIS2yI2vnmLOgpQPeM5RtnU=
 github.com/cosmos/ics23/go v0.11.0/go.mod h1:A8OjxPE67hHST4Icw94hOxxFEJMBG031xIGF/JHNIY0=
 github.com/cosmos/ledger-cosmos-go v1.0.1 h1:g8hwg3F0zJc04jKyG9j52In+PoFlrtqeFV2WsIqLtZU=
