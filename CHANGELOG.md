@@ -5,6 +5,8 @@
 ### DEPENDENCIES
 
 - [\#1362](https://github.com/cosmos/evm/pull/1362) Bump Cosmos SDK to `v0.55.2`, CometBFT to `v0.40.1` and IAVL to `v1.2.9`. `ibc-go` moves to `github.com/lfdt-ibc/ibc-go/v11`; update imports from `github.com/cosmos/ibc-go/v11`.
+- [\#1398](https://github.com/cosmos/evm/pull/1398) Bump Go dependencies: `go.opentelemetry.io/otel` `v1.46.0` -> `v1.48.0` (with `otel/log` `v0.19.0` -> `v1.48.0` and the rest of the OpenTelemetry family moved to match), `google.golang.org/grpc` `v1.83.2` -> `v1.85.1`, `google.golang.org/protobuf` `v1.36.11` -> `v1.36.12`, `golang.org/x/net` `v0.58.0` -> `v0.65.0`, `golang.org/x/sys` `v0.47.0` -> `v0.51.0`, `golang.org/x/crypto` `v0.55.0` -> `v0.61.0`, `golang.org/x/sync` `v0.22.0` -> `v0.25.0`, `golang.org/x/text` `v0.41.0` -> `v0.45.0`, `github.com/hashicorp/go-metrics` `v0.5.4` -> `v0.7.0`, `github.com/gammazero/deque` `v1.2.1` -> `v1.2.4`, `github.com/tidwall/gjson` `v1.18.0` -> `v1.21.3`, `github.com/tidwall/sjson` `v1.2.5` -> `v1.2.12`, `github.com/onsi/ginkgo/v2` `v2.23.4` -> `v2.36.0`, `github.com/onsi/gomega` `v1.38.0` -> `v1.45.0`, and in the JSON-RPC simulator `github.com/fatih/color` `v1.16.0` -> `v1.19.0` and `github.com/status-im/keycard-go` `v0.2.0` -> `v0.3.3`.
+- [\#1398](https://github.com/cosmos/evm/pull/1398) Bump npm dependencies: `hardhat` `2.29.0` -> `2.30.0`, `@nomicfoundation/hardhat-verify` `2.1.3` -> `2.1.4`, `undici` `6.28.1` -> `6.29.1`, `adm-zip` `0.4.16` -> `0.6.1`, `follow-redirects` `1.16.0` -> `1.16.3`, `handlebars` `4.7.9` -> `4.7.10`, `pbkdf2` `3.1.5` -> `3.1.7`, `serialize-javascript` `7.1.2` -> `7.1.5`, `body-parser` `1.20.8` -> `1.20.9` and `qs` `6.15.3` -> `6.15.4`.
 - [\#1371](https://github.com/cosmos/evm/pull/1371) Bump `grpc` to `v1.83.2` (GO-2026-6348, GO-2026-6443) and `sonic` to `v1.15.5` for Go 1.27 builds.
 - [\#1345](https://github.com/cosmos/evm/pull/1345) Bump Go to 1.26.10, which adds the `crypto/x509` denylist for the compromised eMudhra intermediate CAs (CVE-2026-111943).
 - [\#1232](https://github.com/cosmos/evm/pull/1232) Bump `ibc-go` to `v11.1.0`.
@@ -47,6 +49,7 @@
 
 ### BUG FIXES
 
+- [\#1392](https://github.com/cosmos/evm/pull/1392) Stop websocket `eth_subscribe` subscriptions (`newHeads`, `logs`, `newPendingTransactions`) from dropping events: start each subscription when it is created rather than when its goroutine first runs, and fix a lost wake-up in `stream.ReadBlocking` that left a subscriber asleep until the next event.
 - [GHSA-98f2-79f2-3p5p](https://github.com/cosmos/evm/security/advisories/GHSA-98f2-79f2-3p5p) Run the erc20 IBC error-ack/timeout reconversion of native ERC20 coins in a cached context, so a failed conversion leaves the refunded coins with the sender instead of escrowed in the erc20 module account. Cap and charge the reconversion gas on every path; propagate out-of-gas panics when the transaction's remaining gas is below the cap so an underfunded relay fails and can be retried.
 - (state-breaking) Use the Osaka precompile set: MODEXP enforces the EIP-7823 input bound and EIP-7883 pricing, and `P256VERIFY` (EIP-7951) is always available at `0x100` for 6900 gas, including after calls to other precompiles.
 - Apply the EIP-7825 transaction gas limit cap in mempool validation and `eth_estimateGas`.

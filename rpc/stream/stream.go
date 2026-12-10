@@ -65,14 +65,19 @@ func (s *Stream[V]) Add(vs ...V) int {
 	return s.lastID()
 }
 
-// Subscribe subscribes the stream in a loop, pass the chunks of items to the callback,
-// it only stops if the context is canceled.
-// it returns the last id of the items.
+// Subscribe subscribes the stream in a loop and passes the chunks of items to the callback.
+// It returns nil when the context is canceled, or the first error the callback returns.
+// It starts at the end of the stream as of its first read, so an item added
+// before that read is skipped. Use SubscribeFrom to start at a known position.
 func (s *Stream[V]) Subscribe(ctx context.Context, callback func([]V, int) error) error {
-	var (
-		items  []V
-		offset = -1
-	)
+	return s.SubscribeFrom(ctx, -1, callback)
+}
+
+// SubscribeFrom works like Subscribe but delivers every item with an id
+// greater than offset. Pass LastID, taken before starting the subscriber
+// goroutine, to receive every item added after that call.
+func (s *Stream[V]) SubscribeFrom(ctx context.Context, offset int, callback func([]V, int) error) error {
+	var items []V
 	for {
 		items, offset = s.ReadBlocking(ctx, offset)
 		if len(items) == 0 {
@@ -130,8 +135,13 @@ func (s *Stream[V]) ReadBlocking(ctx context.Context, offset int) ([]V, int) {
 			return items, offset
 		}
 
+		// Take the wake-up channel before releasing the lock: an Add between
+		// the unlock and the wait would otherwise close a channel this reader
+		// never saw, and the reader would sleep until the next Add.
+		ch := s.cond.Chan()
 		s.mutex.RUnlock()
-		r := s.cond.Wait(ctx)
+		beforeWait()
+		r := WaitChan(ctx, ch)
 		s.mutex.RLock()
 
 		if !r {
@@ -139,6 +149,14 @@ func (s *Stream[V]) ReadBlocking(ctx context.Context, offset int) ([]V, int) {
 			return nil, 0
 		}
 	}
+}
+
+// LastID returns the id of the last item, 0 for empty stream.
+func (s *Stream[V]) LastID() int {
+	s.mutex.RLock()
+	defer s.mutex.RUnlock()
+
+	return s.lastID()
 }
 
 // lastID returns the id of the last item, 0 for empty stream.
