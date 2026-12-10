@@ -116,7 +116,7 @@ func (k Keeper) ValidatorAccount(c context.Context, req *types.QueryValidatorAcc
 	ctx, span := ctx.StartSpan(tracer, "ValidatorAccount", trace.WithAttributes(attribute.String("address", req.ConsAddress)))
 	defer func() { evmtrace.EndSpanErr(span, err) }()
 
-	consAddr, err := sdk.ConsAddressFromBech32(req.ConsAddress)
+	consAddr, err := k.stakingKeeper.ConsensusAddressCodec().StringToBytes(req.ConsAddress)
 	if err != nil {
 		return nil, status.Error(
 			codes.InvalidArgument, err.Error(),
@@ -125,13 +125,13 @@ func (k Keeper) ValidatorAccount(c context.Context, req *types.QueryValidatorAcc
 
 	validator, err := k.stakingKeeper.GetValidatorByConsAddr(ctx, consAddr)
 	if err != nil {
-		return nil, fmt.Errorf("error while getting validator %s. %w", consAddr.String(), err)
+		return nil, fmt.Errorf("error while getting validator %s. %w", req.ConsAddress, err)
 	}
 
 	valAddr := validator.GetOperator()
 	addrBz, err := k.stakingKeeper.ValidatorAddressCodec().StringToBytes(valAddr)
 	if err != nil {
-		return nil, fmt.Errorf("error while getting validator %s. %w", consAddr.String(), err)
+		return nil, fmt.Errorf("error while getting validator %s. %w", req.ConsAddress, err)
 	}
 
 	res := types.QueryValidatorAccountResponse{

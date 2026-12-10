@@ -33,6 +33,7 @@ import (
 
 	sdkmath "cosmossdk.io/math"
 
+	"github.com/cosmos/cosmos-sdk/crypto/keys/ed25519"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	vestingtypes "github.com/cosmos/cosmos-sdk/x/auth/vesting/types"
@@ -469,6 +470,16 @@ func (s *KeeperTestSuite) TestQueryValidatorAccount() {
 			func() (*types.QueryValidatorAccountRequest, *types.QueryValidatorAccountResponse) {
 				req := &types.QueryValidatorAccountRequest{
 					ConsAddress: "",
+				}
+				return req, nil
+			},
+			false,
+		},
+		{
+			"validator not found",
+			func() (*types.QueryValidatorAccountRequest, *types.QueryValidatorAccountResponse) {
+				req := &types.QueryValidatorAccountRequest{
+					ConsAddress: sdk.ConsAddress(ed25519.GenPrivKey().PubKey().Address()).String(),
 				}
 				return req, nil
 			},
