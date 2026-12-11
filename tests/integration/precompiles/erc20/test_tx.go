@@ -6,6 +6,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/holiman/uint256"
+	"github.com/stretchr/testify/mock"
 
 	cmn "github.com/cosmos/evm/precompiles/common"
 	"github.com/cosmos/evm/precompiles/common/mocks"
@@ -327,37 +328,45 @@ func (s *PrecompileTestSuite) TestSend() {
 	testcases := []struct {
 		name     string
 		malleate func() cmn.BankKeeper
-		expFail  bool
 	}{
 		{
 			name: "send with BankKeeper",
 			malleate: func() cmn.BankKeeper {
 				return s.network.App.GetBankKeeper()
 			},
-			expFail: false,
 		},
 		{
 			name: "send with pointer to BaseKeeper",
 			malleate: func() cmn.BankKeeper {
-				bk, ok := s.network.App.GetBankKeeper().(bankkeeper.BaseKeeper)
-				s.Require().True(ok, "expected app bank keeper to be a BaseKeeper value")
-				return &bk
+				// the suite runs against whatever app its caller supplies, so
+				// only build the pointer when that app stores a BaseKeeper
+				switch bk := s.network.App.GetBankKeeper().(type) {
+				case bankkeeper.BaseKeeper:
+					return &bk
+				case *bankkeeper.BaseKeeper:
+					return bk
+				default:
+					s.T().Skipf("app bank keeper is %T, not a bankkeeper.BaseKeeper", bk)
+					return nil
+				}
 			},
-			expFail: false,
 		},
 		{
 			name: "send with a keeper wrapping the bank keeper",
 			malleate: func() cmn.BankKeeper {
 				return wrappedBankKeeper{Keeper: s.network.App.GetBankKeeper()}
 			},
-			expFail: false,
 		},
 		{
 			name: "send with MockBankKeeper",
 			malleate: func() cmn.BankKeeper {
-				return mocks.NewBankKeeper(s.T())
+				// any cmn.BankKeeper works, so a mock is now sent through as well
+				bk := mocks.NewBankKeeper(s.T())
+				bk.On("IsSendEnabledCoins", mock.Anything, mock.Anything).Return(nil)
+				bk.On("BlockedAddr", mock.Anything).Return(false)
+				bk.On("SendCoins", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
+				return bk
 			},
-			expFail: true,
 		},
 	}
 
@@ -371,11 +380,7 @@ func (s *PrecompileTestSuite) TestSend() {
 				ToAddress:   s.keyring.GetAccAddr(1).String(),
 				Amount:      sdk.NewCoins(sdk.NewCoin(vmtypes.GetEVMCoinExtendedDenom(), math.OneInt())),
 			})
-			if tc.expFail {
-				s.Require().ErrorContains(err, "invalid keeper type")
-			} else {
-				s.Require().NoError(err)
-			}
+			s.Require().NoError(err)
 		})
 	}
 }
