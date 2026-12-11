@@ -36,7 +36,7 @@ Mempool scenarios:
 | Test name | Description |
 |-----------|-------------|
 | `TestMempoolTxsOrdering` | Ordering of pending transactions across nodes |
-| `TestMempoolTxsReplacement` | Replacement behaviour for EVM transactions |
+| `TestMempoolTxsReplacement` | Replacement behavior for EVM transactions |
 | `TestMempoolTxsReplacementWithCosmosTx` | Replacement when Cosmos transactions are present |
 | `TestMempoolMixedTxsReplacementEVMAndCosmos` | Mixed Cosmos/EVM replacement coverage |
 | `TestMempoolTxRebroadcasting` | Rebroadcasting and nonce-gap handling |
