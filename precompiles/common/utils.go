@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/big"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 
 	"github.com/cosmos/evm/utils"
@@ -12,6 +13,16 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 )
+
+// addressToEVM converts Cosmos address to EVM or returns false.
+// bech32 allows 20+ bytes, while evm is 20 bytes fixed.
+func addressToEVM(addr sdk.AccAddress) (common.Address, bool) {
+	if len(addr.Bytes()) != common.AddressLength {
+		return common.Address{}, false
+	}
+
+	return common.BytesToAddress(addr.Bytes()), true
+}
 
 // ParseAddress parses the address from the event attributes
 func ParseAddress(event sdk.Event, key string) (sdk.AccAddress, error) {
