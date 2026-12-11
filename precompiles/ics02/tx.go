@@ -12,6 +12,7 @@ import (
 	clienttypes "github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
 	commitmenttypesv2 "github.com/cosmos/ibc-go/v11/modules/core/23-commitment/types/v2"
 	host "github.com/cosmos/ibc-go/v11/modules/core/24-host"
+	ibcerrors "github.com/cosmos/ibc-go/v11/modules/core/errors"
 	ibcexported "github.com/cosmos/ibc-go/v11/modules/core/exported"
 
 	errorsmod "cosmossdk.io/errors"
@@ -33,7 +34,7 @@ const (
 // UpdateClient implements the ICS02 UpdateClient transactions.
 func (p *Precompile) UpdateClient(
 	ctx sdk.Context,
-	_ *vm.Contract,
+	contract *vm.Contract,
 	_ vm.StateDB,
 	method *abi.Method,
 	args []interface{},
@@ -51,9 +52,30 @@ func (p *Precompile) UpdateClient(
 		)
 	}
 
+	// Enforce the same per-client relayer allowlist that the SDK msg-server
+	// enforces for MsgUpdateClient. An empty AllowedRelayers list keeps the
+	// client permissionless.
+	if p.clientV2Keeper != nil {
+		config := p.clientV2Keeper.GetConfig(ctx, clientID)
+		relayer := sdk.AccAddress(contract.Caller().Bytes())
+		if !config.IsAllowedRelayer(relayer) {
+			return nil, errorsmod.Wrapf(
+				ibcerrors.ErrUnauthorized,
+				"relayer %s is not authorized to update client %s",
+				relayer.String(), clientID,
+			)
+		}
+	}
+
 	clientMsg, err := clienttypes.UnmarshalClientMessage(p.cdc, updateBz)
 	if err != nil {
 		return nil, err
+	}
+
+	// UnmarshalClientMessage returns (nil, nil) for empty bytes or an Any with an
+	// empty type URL, so reject that here instead of calling ValidateBasic on nil.
+	if clientMsg == nil {
+		return nil, errorsmod.Wrap(clienttypes.ErrInvalidClientType, "client message cannot be empty")
 	}
 
 	if err := clientMsg.ValidateBasic(); err != nil {

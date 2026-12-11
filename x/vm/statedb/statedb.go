@@ -3,6 +3,7 @@ package statedb
 import (
 	"errors"
 	"fmt"
+	"math/big"
 	"slices"
 	"sort"
 
@@ -76,14 +77,42 @@ type StateDB struct {
 	// Per-transaction access list
 	accessList *accessList
 
-	// The count of calls to precompiles
-	precompileCallsCounter uint8
+	// The precompile call limit shared with the top-level StateDB and every
+	// StateDB nested in its precompile calls
+	precompileScope precompileCallScope
 
 	// processedEventsCount tracks how many events have been
 	// processed by BalanceHandler. Events are processed sequentially starting
 	// from index 0. Event counter tracks events to avoid having them reprocessed.
 	// On revert, this counter is rewound to the snapshot's event count.
 	processedEventsCount int
+
+	// destroyedBalance is the net x/bank balance drop of the dirty accounts
+	// over all the commits and flushes of this tx. The EVM never moves value
+	// out of accounts without crediting another one, except when it destroys
+	// it (e.g. SELFDESTRUCT), so this is the value to burn from the total
+	// supply on the final Commit.
+	destroyedBalance *big.Int
+}
+
+// precompileCallScopeKey is the sdk.Context value key of the
+// precompileCallScope of the StateDB that owns the context.
+type precompileCallScopeKey struct{}
+
+// precompileCallScope tracks the precompile calls of a top-level StateDB
+// and every StateDB nested in its precompile calls.
+type precompileCallScope struct {
+	// calls is the number of precompile calls, shared by the top-level
+	// StateDB and every StateDB nested in it.
+	calls *uint64
+}
+
+// supplyKeeper is implemented by keepers that hold the EVM coin in x/bank. It
+// is used to measure and burn the value the EVM destroys, which reaches x/bank
+// as plain balance writes that leave the total supply unchanged.
+type supplyKeeper interface {
+	GetBalance(ctx sdk.Context, addr common.Address) *uint256.Int
+	BurnDestroyedBalance(ctx sdk.Context, amount *big.Int) error
 }
 
 func (s *StateDB) CreateContract(address common.Address) {
@@ -186,7 +215,20 @@ func (s *StateDB) Finalise(deleteEmptyObjects bool) {
 
 // New creates a new state from a given trie.
 func New(ctx sdk.Context, keeper Keeper, txConfig TxConfig) *StateDB {
+	// A StateDB created from the context of another StateDB (e.g. by a
+	// precompile call) shares its precompile call counter, so the limit
+	// applies to a top-level StateDB and every StateDB nested in its precompile
+	// calls. A context that carries no scope starts a new top-level counter.
+	scope := precompileCallScope{calls: new(uint64)}
+	if ctx.Context() != nil {
+		if parent, ok := ctx.Value(precompileCallScopeKey{}).(precompileCallScope); ok {
+			scope = parent
+		}
+		ctx = ctx.WithValue(precompileCallScopeKey{}, scope)
+	}
+
 	return &StateDB{
+		precompileScope:      scope,
 		keeper:               keeper,
 		ctx:                  ctx,
 		stateObjects:         make(map[common.Address]*stateObject),
@@ -462,15 +504,21 @@ func (s *StateDB) AddPrecompileFn(snapshot int) error {
 	// Capture events before the precompile call
 	prevEvents := s.cacheCtx.EventManager().Events()
 
+	// Reject before mutating the counter so that rejected calls cannot
+	// advance (and eventually wrap) it back into the accepted range.
+	if s.precompileScope.calls == nil {
+		s.precompileScope.calls = new(uint64)
+	}
+	if *s.precompileScope.calls >= types.MaxPrecompileCalls {
+		return fmt.Errorf("max calls to precompiles (%d) reached", types.MaxPrecompileCalls)
+	}
+
 	s.journal.append(precompileCallChange{
 		snapshot:                snapshot,
 		prevEvents:              prevEvents,
 		prevProcessedEventCount: s.processedEventsCount,
 	})
-	s.precompileCallsCounter++
-	if s.precompileCallsCounter > types.MaxPrecompileCalls {
-		return fmt.Errorf("max calls to precompiles (%d) reached", types.MaxPrecompileCalls)
-	}
+	*s.precompileScope.calls++
 	return nil
 }
 
@@ -723,6 +771,9 @@ func (s *StateDB) Commit() error {
 		if err := s.commitWithCtx(s.cacheCtx); err != nil {
 			return err
 		}
+		if err := s.burnDestroyedBalance(s.cacheCtx); err != nil {
+			return err
+		}
 		s.writeCache()
 		return nil
 	}
@@ -730,6 +781,9 @@ func (s *StateDB) Commit() error {
 	// stage writes here so a late failure leaves s.ctx untouched.
 	cacheCtx, writeCache := s.ctx.CacheContext()
 	if err := s.commitWithCtx(cacheCtx); err != nil {
+		return err
+	}
+	if err := s.burnDestroyedBalance(cacheCtx); err != nil {
 		return err
 	}
 	writeCache()
@@ -754,8 +808,14 @@ func (s *StateDB) FlushToCacheCtx() error {
 // commitWithCtx writes the dirty states to keeper
 // using the provided context
 func (s *StateDB) commitWithCtx(ctx sdk.Context) error {
+	sk, measureSupply := s.keeper.(supplyKeeper)
+	destroyed := new(big.Int)
 	for _, addr := range s.journal.sortedDirties() {
 		obj := s.stateObjects[addr]
+		var balanceBefore *uint256.Int
+		if measureSupply {
+			balanceBefore = sk.GetBalance(ctx, addr)
+		}
 		if obj.selfDestructed {
 			// For EIP-6780 same-tx self-destruct: persist code+account first so DeleteAccount's
 			// IsContract check can verify it, then immediately delete everything
@@ -789,6 +849,34 @@ func (s *StateDB) commitWithCtx(ctx sdk.Context) error {
 				}
 			}
 		}
+		if measureSupply {
+			destroyed.Add(destroyed, balanceBefore.ToBig())
+			destroyed.Sub(destroyed, sk.GetBalance(ctx, addr).ToBig())
+		}
 	}
+	if destroyed.Sign() != 0 {
+		s.journal.append(destroyedBalanceChange{prev: s.destroyedBalance})
+		if s.destroyedBalance != nil {
+			destroyed.Add(destroyed, s.destroyedBalance)
+		}
+		s.destroyedBalance = destroyed
+	}
+	return nil
+}
+
+// burnDestroyedBalance burns the value the EVM destroyed in this tx from the
+// x/bank total supply. It runs on the final Commit only: value measured at an
+// intermediate flush can still come back later in the tx, e.g. when a
+// self-destructed contract deleted by the flush sends out a balance it still
+// holds in memory.
+func (s *StateDB) burnDestroyedBalance(ctx sdk.Context) error {
+	if s.destroyedBalance == nil || s.destroyedBalance.Sign() <= 0 {
+		return nil
+	}
+	// destroyedBalance is only set when the keeper implements supplyKeeper.
+	if err := s.keeper.(supplyKeeper).BurnDestroyedBalance(ctx, s.destroyedBalance); err != nil {
+		return errorsmod.Wrap(err, "failed to burn destroyed balance")
+	}
+	s.destroyedBalance = nil
 	return nil
 }
