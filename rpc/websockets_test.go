@@ -108,8 +108,8 @@ func TestSubscribeNewHeadsReturnsCanonicalBlockHash(t *testing.T) {
 	require.NoError(t, conn.WriteJSON(map[string]interface{}{
 		"jsonrpc": "2.0", "id": 1, "method": "eth_subscribe", "params": []interface{}{"newHeads"},
 	}))
-	// Reading the subscription ack also gives the subscriber goroutine time to
-	// reach its blocking read before we push the header event below.
+	// eth_subscribe fixes the start position before it acks, so the header
+	// pushed below is delivered however late the subscriber goroutine runs.
 	var ack SubscriptionResponseJSON
 	require.NoError(t, conn.ReadJSON(&ack))
 	require.NotEmpty(t, ack.Result)
