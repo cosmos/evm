@@ -1,6 +1,6 @@
 module github.com/cosmos/evm
 
-go 1.26.11
+go 1.26.12
 
 require (
 	cosmossdk.io/api v1.1.0
@@ -18,6 +18,7 @@ require (
 	github.com/cosmos/cosmos-sdk/store/v2 v2.0.0
 	github.com/cosmos/go-bip39 v1.0.0
 	github.com/cosmos/gogoproto v1.7.2
+	github.com/cosmos/ibc-go/v11 v11.3.0-rc.0
 	github.com/cosmos/ledger-cosmos-go v1.0.1
 	github.com/creachadair/tomledit v0.0.29
 	github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc
@@ -32,7 +33,6 @@ require (
 	github.com/hashicorp/golang-lru/v2 v2.0.7
 	github.com/holiman/uint256 v1.3.2
 	github.com/improbable-eng/grpc-web v0.15.0
-	github.com/lfdt-ibc/ibc-go/v11 v11.2.1-rc.2
 	github.com/linxGnu/grocksdb v1.10.8
 	github.com/onsi/ginkgo/v2 v2.36.0
 	github.com/onsi/gomega v1.45.0

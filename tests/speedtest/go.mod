@@ -1,6 +1,6 @@
 module github.com/cosmos/evm/tests/speedtest
 
-go 1.26.11
+go 1.26.12
 
 replace (
 	github.com/cosmos/evm => ../../
@@ -104,6 +104,7 @@ require (
 	github.com/cosmos/gogogateway v1.2.0 // indirect
 	github.com/cosmos/gogoproto v1.7.2 // indirect
 	github.com/cosmos/iavl v1.2.9 // indirect
+	github.com/cosmos/ibc-go/v11 v11.3.0-rc.0 // indirect
 	github.com/cosmos/ics23/go v0.11.0 // indirect
 	github.com/cosmos/ledger-cosmos-go v1.0.1 // indirect
 	github.com/crate-crypto/go-eth-kzg v1.5.0 // indirect
@@ -193,7 +194,6 @@ require (
 	github.com/koron/go-ssdp v0.0.6 // indirect
 	github.com/kr/pretty v0.3.1 // indirect
 	github.com/kr/text v0.2.0 // indirect
-	github.com/lfdt-ibc/ibc-go/v11 v11.2.1-rc.2 // indirect
 	github.com/lib/pq v1.12.3 // indirect
 	github.com/libp2p/go-buffer-pool v0.1.0 // indirect
 	github.com/libp2p/go-flow-metrics v0.2.0 // indirect

@@ -1,11 +1,11 @@
 package ibc
 
 import (
-	ibctypes "github.com/lfdt-ibc/ibc-go/v11/modules/apps/transfer/types"
-	clientv2types "github.com/lfdt-ibc/ibc-go/v11/modules/core/02-client/v2/types"
-	ibcexported "github.com/lfdt-ibc/ibc-go/v11/modules/core/exported"
-
 	cmtbytes "github.com/cometbft/cometbft/libs/bytes"
+
+	ibctypes "github.com/cosmos/ibc-go/v11/modules/apps/transfer/types"
+	clientv2types "github.com/cosmos/ibc-go/v11/modules/core/02-client/v2/types"
+	ibcexported "github.com/cosmos/ibc-go/v11/modules/core/exported"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 )

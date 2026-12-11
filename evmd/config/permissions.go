@@ -13,8 +13,8 @@ import (
 	erc20types "github.com/cosmos/evm/x/erc20/types"
 	feemarkettypes "github.com/cosmos/evm/x/feemarket/types"
 	vmtypes "github.com/cosmos/evm/x/vm/types"
+	transfertypes "github.com/cosmos/ibc-go/v11/modules/apps/transfer/types"
 	corevm "github.com/ethereum/go-ethereum/core/vm"
-	transfertypes "github.com/lfdt-ibc/ibc-go/v11/modules/apps/transfer/types"
 )
 
 // BlockedAddresses returns all the app's blocked account addresses.

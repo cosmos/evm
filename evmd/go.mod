@@ -1,6 +1,6 @@
 module github.com/cosmos/evm/evmd
 
-go 1.26.11
+go 1.26.12
 
 require (
 	cosmossdk.io/api v1.1.0
@@ -16,8 +16,8 @@ require (
 	github.com/cosmos/cosmos-sdk/store/v2 v2.0.0
 	github.com/cosmos/evm v0.2.0
 	github.com/cosmos/gogoproto v1.7.2
+	github.com/cosmos/ibc-go/v11 v11.3.0-rc.0
 	github.com/ethereum/go-ethereum v1.17.8
-	github.com/lfdt-ibc/ibc-go/v11 v11.2.1-rc.2
 	github.com/onsi/ginkgo/v2 v2.36.0
 	github.com/onsi/gomega v1.45.0
 	github.com/spf13/cast v1.10.0
