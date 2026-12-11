@@ -3,6 +3,7 @@ package mempool_test
 import (
 	"context"
 	"crypto/ecdsa"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
@@ -29,6 +30,7 @@ import (
 	"github.com/cosmos/evm/mempool/txpool/legacypool"
 	"github.com/cosmos/evm/testutil/constants"
 	evmtestutiltx "github.com/cosmos/evm/testutil/tx"
+	erc20types "github.com/cosmos/evm/x/erc20/types"
 	"github.com/cosmos/evm/x/vm/statedb"
 	vmtypes "github.com/cosmos/evm/x/vm/types"
 
@@ -109,6 +111,104 @@ func TestMempool_ReserverMultiSigner(t *testing.T) {
 	comsosTx := createTestMultiSignerCosmosTx(t, txConfig, accounts[3].key, accounts[0].key)
 	err = mp.Insert(context.Background(), comsosTx)
 	require.ErrorIs(t, err, reserver.ErrAlreadyReserved)
+}
+
+func TestMempool_ReserverFeeGranter(t *testing.T) {
+	t.Run("evm tx first rejects a cosmos tx it fee grants", func(t *testing.T) {
+		mp, s := setupMempoolWithAccounts(t, 2)
+		granter, grantee := s.accounts[0], s.accounts[1]
+
+		ethTx := createMsgEthereumTx(t, s.txConfig, granter.key, 0, big.NewInt(1e8))
+		require.NoError(t, mp.Insert(context.Background(), ethTx))
+
+		grantedTx := createTestFeeGrantedCosmosTx(t, s.txConfig, grantee.key, granter.address, 1000000)
+		require.ErrorIs(t, mp.Insert(context.Background(), grantedTx), reserver.ErrAlreadyReserved)
+		require.Equal(t, 1, mp.CountTx())
+	})
+
+	t.Run("cosmos tx first rejects an evm tx from its fee granter", func(t *testing.T) {
+		mp, s := setupMempoolWithAccounts(t, 2)
+		granter, grantee := s.accounts[0], s.accounts[1]
+
+		grantedTx := createTestFeeGrantedCosmosTx(t, s.txConfig, grantee.key, granter.address, 1000000)
+		require.NoError(t, mp.Insert(context.Background(), grantedTx))
+
+		ethTx := createMsgEthereumTx(t, s.txConfig, granter.key, 0, big.NewInt(1e8))
+		require.ErrorIs(t, mp.Insert(context.Background(), ethTx), reserver.ErrAlreadyReserved)
+		require.Equal(t, 1, mp.CountTx())
+	})
+
+	t.Run("granter is released when the cosmos tx is evicted", func(t *testing.T) {
+		mp, s := setupMempoolWithAccounts(t, 2)
+		granter, grantee := s.accounts[0], s.accounts[1]
+
+		grantedTx := createTestFeeGrantedCosmosTx(t, s.txConfig, grantee.key, granter.address, 1000000)
+		require.NoError(t, mp.Insert(context.Background(), grantedTx))
+
+		s.cosmosRechecker.SetCosmosRecheck(func(ctx sdk.Context, _ sdk.Tx) (sdk.Context, error) {
+			return ctx, errors.New("fee granter can no longer pay")
+		})
+		mp.RecheckCosmosTxs(&types.Header{Number: big.NewInt(2), GasLimit: 100_000_000})
+		require.Equal(t, 0, mp.CountTx())
+
+		ethTx := createMsgEthereumTx(t, s.txConfig, granter.key, 0, big.NewInt(1e8))
+		require.NoError(t, mp.Insert(context.Background(), ethTx))
+	})
+
+	t.Run("granter is released when the cosmos tx is replaced", func(t *testing.T) {
+		mp, s := setupMempoolWithAccounts(t, 2)
+		granter, grantee := s.accounts[0], s.accounts[1]
+
+		grantedTx := createTestFeeGrantedCosmosTx(t, s.txConfig, grantee.key, granter.address, 1000000)
+		require.NoError(t, mp.Insert(context.Background(), grantedTx))
+
+		// same signer and sequence, higher fee, no fee granter
+		replacement := createTestFeeGrantedCosmosTx(t, s.txConfig, grantee.key, common.Address{}, 2000000)
+		require.NoError(t, mp.Insert(context.Background(), replacement))
+		require.Equal(t, 1, mp.CountTx())
+
+		ethTx := createMsgEthereumTx(t, s.txConfig, granter.key, 0, big.NewInt(1e8))
+		require.NoError(t, mp.Insert(context.Background(), ethTx))
+
+		// the grantee is still reserved by its replacement tx
+		granteeEthTx := createMsgEthereumTx(t, s.txConfig, grantee.key, 0, big.NewInt(1e8))
+		require.ErrorIs(t, mp.Insert(context.Background(), granteeEthTx), reserver.ErrAlreadyReserved)
+	})
+}
+
+func TestRecheckMempool_InvalidFeeGranter(t *testing.T) {
+	_, s := setupMempoolWithAccounts(t, 1)
+	original := createTestCosmosTx(t, s.txConfig, s.accounts[0].key, 0)
+	bz, err := s.txConfig.TxJSONEncoder()(original)
+	require.NoError(t, err)
+	var raw map[string]any
+	require.NoError(t, json.Unmarshal(bz, &raw))
+	raw["auth_info"].(map[string]any)["fee"].(map[string]any)["granter"] = "invalid-bech32"
+	bz, err = json.Marshal(raw)
+	require.NoError(t, err)
+	malformed, err := s.txConfig.TxJSONDecoder()(bz)
+	require.NoError(t, err)
+	bz, err = s.txConfig.TxEncoder()(malformed)
+	require.NoError(t, err)
+	malformed, err = s.txConfig.TxDecoder()(bz)
+	require.NoError(t, err)
+
+	ctx := newRecheckTestContext()
+	bc := newTestBlockchain(t, ctx)
+	rc := mempool.NewTxRechecker(func(ctx sdk.Context, tx sdk.Tx, _ bool) (sdk.Context, error) {
+		// Exercise the accessor used by the fee decorator.
+		_ = tx.(sdk.FeeTx).FeeGranter()
+		return ctx, nil
+	}, nil)
+	rc.Update(ctx, &types.Header{Number: big.NewInt(1), GasLimit: 100_000_000})
+	pool := mempool.NewRecheckMempool(nil, 0,
+		reserver.NewReservationTracker().NewHandle(1, reserver.WithRefCounter()), rc,
+		newTestRecheckedTxs(), newTestReapList(), bc, log.NewNopLogger())
+	require.NotPanics(t, func() {
+		require.Error(t, pool.Insert(ctx, malformed))
+		require.NoError(t, pool.Insert(ctx, original))
+	})
+	require.Equal(t, 1, pool.CountTx())
 }
 
 // Ensures txs are not reaped multiple times when promoting and demoting the
@@ -570,6 +670,79 @@ func TestMempool_InsertSynchronous(t *testing.T) {
 	// The synchronous Insert should return the error from the tx pool
 	require.Error(t, err, "Insert should return error when tx pool rejects transaction")
 	require.Contains(t, err.Error(), "insufficient funds", "error should indicate insufficient funds")
+}
+
+func TestMempool_InsertRejectsZeroMessageTx(t *testing.T) {
+	mp, s := setupMempoolWithAccounts(t, 1)
+	txConfig := s.txConfig
+
+	// create a cosmos tx with no messages
+	txBuilder := txConfig.NewTxBuilder()
+
+	err := txBuilder.SetSignatures(signingtypes.SignatureV2{
+		PubKey: secp256k1.GenPrivKey().PubKey(),
+		Data: &signingtypes.SingleSignatureData{
+			SignMode:  signingtypes.SignMode_SIGN_MODE_DIRECT,
+			Signature: []byte("signature"),
+		},
+		Sequence: 0,
+	})
+	require.NoError(t, err)
+
+	zeroMsgTx := txBuilder.GetTx()
+	require.Empty(t, zeroMsgTx.GetMsgs(), "transaction should have no messages")
+
+	storeKey := storetypes.NewKVStoreKey("test")
+	transientKey := storetypes.NewTransientStoreKey("transient_test")
+	ctx := testutil.DefaultContext(storeKey, transientKey)
+
+	err = mp.Insert(ctx, zeroMsgTx)
+	require.ErrorIs(t, err, mempool.ErrNoMessages)
+	require.Equal(t, 0, mp.CountTx(), "expected no txs to be in the mempool")
+
+	txs, err := mp.ReapNewValidTxs(0, 0)
+	require.NoError(t, err)
+	require.Len(t, txs, 0, "expected no txs to be reaped")
+}
+
+func TestMempool_InsertRejectsInvalidBasicMsgTx(t *testing.T) {
+	mp, s := setupMempoolWithAccounts(t, 1)
+	txConfig := s.txConfig
+
+	// create a cosmos tx with a message that fails ValidateBasic (zero amount)
+	txBuilder := txConfig.NewTxBuilder()
+
+	err := txBuilder.SetMsgs(&erc20types.MsgConvertCoin{
+		Coin:     sdk.NewInt64Coin("stake", 0),
+		Receiver: common.HexToAddress("0x1").Hex(),
+		Sender:   sdk.AccAddress([]byte("sender")).String(),
+	})
+	require.NoError(t, err)
+
+	err = txBuilder.SetSignatures(signingtypes.SignatureV2{
+		PubKey: secp256k1.GenPrivKey().PubKey(),
+		Data: &signingtypes.SingleSignatureData{
+			SignMode:  signingtypes.SignMode_SIGN_MODE_DIRECT,
+			Signature: []byte("signature"),
+		},
+		Sequence: 0,
+	})
+	require.NoError(t, err)
+
+	invalidMsgTx := txBuilder.GetTx()
+	require.Error(t, mempool.ValidateBasicTxMsgs(invalidMsgTx))
+
+	storeKey := storetypes.NewKVStoreKey("test")
+	transientKey := storetypes.NewTransientStoreKey("transient_test")
+	ctx := testutil.DefaultContext(storeKey, transientKey)
+
+	err = mp.Insert(ctx, invalidMsgTx)
+	require.ErrorContains(t, err, "cannot mint a non-positive amount")
+	require.Equal(t, 0, mp.CountTx(), "expected no txs to be in the mempool")
+
+	txs, err := mp.ReapNewValidTxs(0, 0)
+	require.NoError(t, err)
+	require.Len(t, txs, 0, "expected no txs to be reaped")
 }
 
 func TestMempool_InsertMultiMsgEthereumTx(t *testing.T) {
@@ -1227,6 +1400,22 @@ func createTestCosmosTx(t *testing.T, txConfig client.TxConfig, key *ecdsa.Priva
 	}
 	err = txBuilder.SetSignatures(sig)
 	require.NoError(t, err)
+
+	return txBuilder.GetTx()
+}
+
+// createTestFeeGrantedCosmosTx creates a Cosmos SDK transaction signed by key
+// at sequence 0 with the given fee amount, whose fee is paid by granter. A zero
+// granter leaves the fee granter unset.
+func createTestFeeGrantedCosmosTx(t *testing.T, txConfig client.TxConfig, key *ecdsa.PrivateKey, granter common.Address, feeAmount int64) sdk.Tx {
+	t.Helper()
+
+	txBuilder, err := txConfig.WrapTxBuilder(createTestCosmosTx(t, txConfig, key, 0))
+	require.NoError(t, err)
+	txBuilder.SetFeeAmount(sdk.NewCoins(sdk.NewInt64Coin("aevmos", feeAmount)))
+	if granter != (common.Address{}) {
+		txBuilder.SetFeeGranter(granter.Bytes())
+	}
 
 	return txBuilder.GetTx()
 }
