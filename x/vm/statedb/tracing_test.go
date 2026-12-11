@@ -12,6 +12,7 @@ import (
 	"github.com/cosmos/evm/x/vm/statedb"
 	vmtracer "github.com/cosmos/evm/x/vm/tracer"
 	vmglobal "github.com/cosmos/evm/x/vm/tracer/application"
+	evmtypes "github.com/cosmos/evm/x/vm/types"
 
 	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
 	sdktestutil "github.com/cosmos/cosmos-sdk/testutil"
@@ -75,6 +76,20 @@ func TestAttachTracerContext(t *testing.T) {
 	observations, err = vmglobal.GetTxTrace(cacheCtx, 7)
 	require.NoError(t, err)
 	require.Len(t, observations, 1)
+
+	// Nested StateDBs constructed from db's contexts must still share db's
+	// precompile call scope after AttachTracerContext replaces the Go context.
+	nestedFromBase := statedb.New(db.GetContext(), NewMockKeeper(), emptyTxConfig)
+	_, err = nestedFromBase.GetCacheContext()
+	require.NoError(t, err)
+	nestedFromCache := statedb.New(cacheCtx, NewMockKeeper(), emptyTxConfig)
+	_, err = nestedFromCache.GetCacheContext()
+	require.NoError(t, err)
+	for range evmtypes.MaxPrecompileCalls {
+		require.NoError(t, nestedFromBase.AddPrecompileFn(0))
+	}
+	require.ErrorContains(t, db.AddPrecompileFn(0), "max calls to precompiles")
+	require.ErrorContains(t, nestedFromCache.AddPrecompileFn(0), "max calls to precompiles")
 
 	db.AttachTracerContext(vmtracer.WithoutManager(ctx))
 	_, ok = vmtracer.FromContext(db.GetContext())

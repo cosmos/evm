@@ -1,6 +1,8 @@
 package statedb
 
 import (
+	"context"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/tracing"
 	"github.com/holiman/uint256"
@@ -12,11 +14,15 @@ import (
 
 // AttachTracerContext carries execution-scoped context values into the StateDB
 // and any existing cache context, preserving each SDK context's stores, events,
-// and gas meters.
+// gas meters, and precompile call scope.
 func (s *StateDB) AttachTracerContext(ctx sdk.Context) {
-	s.ctx = s.ctx.WithContext(ctx.Context())
+	baseCtx := ctx.Context()
+	if s.precompileScope.calls != nil {
+		baseCtx = context.WithValue(baseCtx, precompileCallScopeKey{}, s.precompileScope)
+	}
+	s.ctx = s.ctx.WithContext(baseCtx)
 	if s.writeCache != nil {
-		s.cacheCtx = s.cacheCtx.WithContext(ctx.Context())
+		s.cacheCtx = s.cacheCtx.WithContext(baseCtx)
 	}
 }
 

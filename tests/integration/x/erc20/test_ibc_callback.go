@@ -711,7 +711,7 @@ func (s *KeeperTestSuite) TestConvertCoinToERC20FromPacketFailedConversionKeepsR
 	balanceRet, err := contracts.ERC20MinterBurnerDecimalsContract.ABI.Methods["balanceOf"].Outputs.Pack(big.NewInt(0))
 	s.Require().NoError(err)
 	// balanceOf succeeds, transfer fails after the coins have been escrowed.
-	expectViewCallEVM(evmMock, "balanceOf", s.keyring.GetAddr(0)).Return(&evmtypes.MsgEthereumTxResponse{Ret: balanceRet}, nil)
+	s.expectViewCallEVM(evmMock, "balanceOf", s.keyring.GetAddr(0)).Return(&evmtypes.MsgEthereumTxResponse{Ret: balanceRet}, nil)
 	var activeParentGasMeter storetypes.GasMeter
 	var parentGasBeforeConversion uint64
 	evmMock.On("CallEVM",

@@ -367,19 +367,13 @@ func (s *KeeperTestSuite) TestCallEVMChargesGasOnPolicyRejection() {
 						s.Require().Equal(acceptedGas, executionGas)
 						s.Require().ErrorIs(err, rejection)
 						s.Require().Empty(response.Logs)
-						// Rejected changes cannot earn refunds, including rejection
-						// by OnTxEnd after it receives the provisional gas receipt.
 						s.Require().Equal(response.MaxUsedGas, response.GasUsed)
-						if clearStorage {
-							s.Require().Greater(response.GasUsed, acceptedGas)
-						}
 					} else {
 						acceptedGas = executionGas
 						s.Require().NoError(err)
 						s.Require().Equal(executionGas, response.GasUsed)
-						if clearStorage {
-							s.Require().Less(response.GasUsed, response.MaxUsedGas)
-						}
+						// Internal EVM calls do not apply StateDB gas refunds.
+						s.Require().Equal(response.MaxUsedGas, response.GasUsed)
 					}
 					expected := initial
 					if !view && rejectAt == "none" {
@@ -426,4 +420,67 @@ func (s *KeeperTestSuite) TestRejectedExecutionPreservesMinimumGasCharge() {
 	s.Require().Greater(minimumGas, response.MaxUsedGas)
 	s.Require().Equal(minimumGas, response.GasUsed)
 	s.Require().Equal(initial, statedb.New(ctx, keeper, statedb.NewEmptyTxConfig()).GetState(recipient, common.Hash{}))
+}
+
+func (s *KeeperTestSuite) TestRejectedNonInternalExecutionDiscardsStorageRefunds() {
+	var acceptedGas uint64
+	for _, rejectAt := range []string{"none", "observer", "txend"} {
+		s.Run("rejectAt="+rejectAt, func() {
+			s.SetupTest()
+			ctx := s.Network.GetContext()
+			keeper := s.Network.App.GetEVMKeeper()
+			recipient := common.HexToAddress("0x000000000000000000000000000000000000eeef")
+			initial := common.BigToHash(big.NewInt(1))
+			db := statedb.New(ctx, keeper, statedb.NewEmptyTxConfig())
+			// Clear the existing slot to earn a storage refund.
+			db.SetCode(recipient, common.FromHex("0x600060005500"), tracing.CodeChangeUnspecified)
+			db.SetState(recipient, common.Hash{}, initial)
+			s.Require().NoError(db.Commit())
+
+			msg, err := s.Factory.GenerateGethCoreMsg(s.Keyring.GetPrivKey(0), evmtypes.EvmTxArgs{
+				To: &recipient, GasLimit: 40_000, GasPrice: big.NewInt(0),
+			})
+			s.Require().NoError(err)
+			cfg, err := keeper.EVMConfig(ctx, ctx.BlockHeader().ProposerAddress)
+			s.Require().NoError(err)
+
+			rejection := errors.New("final policy rejected")
+			manager := vmtracer.New(nil)
+			if rejectAt == "observer" {
+				collector := vmglobaltracer.NewCollector()
+				_, err := collector.Observe(func(e vmtracer.Observation) error {
+					if e.Kind == vmtracer.CallExit {
+						return rejection
+					}
+					return nil
+				})
+				s.Require().NoError(err)
+				manager.InstallApplication(collector)
+			}
+			manager.InstallApplication(newApplicationHooksTracer(&tracing.Hooks{
+				OnTxEnd: func(*ethtypes.Receipt, error) {
+					if rejectAt == "txend" {
+						manager.LatchError(rejection)
+					}
+				},
+			}))
+			execCtx := vmtracer.WithManager(ctx, manager)
+			response, err := keeper.ApplyMessageWithConfig(
+				execCtx, statedb.New(execCtx, keeper, statedb.NewEmptyTxConfig()), *msg, manager.Hooks(),
+				true, false, cfg, statedb.NewEmptyTxConfig(), false, nil,
+			)
+			s.Require().NotNil(response)
+			if rejectAt == "none" {
+				s.Require().NoError(err)
+				s.Require().Less(response.GasUsed, response.MaxUsedGas)
+				acceptedGas = response.GasUsed
+				s.Require().Equal(common.Hash{}, statedb.New(ctx, keeper, statedb.NewEmptyTxConfig()).GetState(recipient, common.Hash{}))
+			} else {
+				s.Require().ErrorIs(err, rejection)
+				s.Require().Equal(response.MaxUsedGas, response.GasUsed)
+				s.Require().Greater(response.GasUsed, acceptedGas)
+				s.Require().Equal(initial, statedb.New(ctx, keeper, statedb.NewEmptyTxConfig()).GetState(recipient, common.Hash{}))
+			}
+		})
+	}
 }
