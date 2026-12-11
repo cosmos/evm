@@ -5,6 +5,7 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/params"
@@ -92,5 +93,51 @@ func TestRunNativeAction(t *testing.T) {
 		})
 		require.ErrorIs(t, err, vm.ErrExecutionReverted)
 		require.Equal(t, expGasAfter, contract.Gas, "gas consumed by a failing action must be charged")
+	})
+
+	newGasTestSetup := func(t *testing.T, gasLimit uint64) (Precompile, *vm.EVM, *vm.Contract) {
+		t.Helper()
+		storeKey := storev2types.NewKVStoreKey("test")
+		tKey := storev2types.NewTransientStoreKey("test_t")
+		ctx := testutil.DefaultContext(storeKey, tKey)
+
+		stateDB := statedb.New(ctx, mocks.NewEVMKeeper(), statedb.NewEmptyTxConfig())
+		evm := vm.NewEVM(vm.BlockContext{BlockNumber: big.NewInt(1), Time: 1}, stateDB, params.TestChainConfig, vm.Config{})
+
+		precompileAddr := common.HexToAddress("0x0000000000000000000000000000000000000900")
+		p := Precompile{
+			KvGasConfig:          storev2types.KVGasConfig(),
+			TransientKVGasConfig: storev2types.TransientGasConfig(),
+			ContractAddress:      precompileAddr,
+		}
+		contract := vm.NewContract(common.HexToAddress("0x1"), precompileAddr, uint256.NewInt(0), gasLimit, nil)
+		return p, evm, contract
+	}
+
+	t.Run("failing action keeps its revert reason", func(t *testing.T) {
+		const errMsg = "invalid input"
+		p, evm, contract := newGasTestSetup(t, 100_000)
+
+		bz, err := p.RunNativeAction(evm, contract, func(ctx sdk.Context) ([]byte, error) {
+			ctx.GasMeter().ConsumeGas(5_000, "work before failing")
+			return nil, errors.New(errMsg)
+		})
+		require.ErrorIs(t, err, vm.ErrExecutionReverted)
+		reason, unpackErr := abi.UnpackRevert(bz)
+		require.NoError(t, unpackErr, "revert data should be an ABI-encoded Error(string)")
+		require.Equal(t, errMsg, reason, "revert reason should be the action's error")
+	})
+
+	t.Run("out of gas inside the action charges the remaining gas", func(t *testing.T) {
+		const gasLimit = uint64(100_000)
+		p, evm, contract := newGasTestSetup(t, gasLimit)
+
+		_, err := p.RunNativeAction(evm, contract, func(ctx sdk.Context) ([]byte, error) {
+			// overshoot the meter so the consumed amount exceeds the contract's gas
+			ctx.GasMeter().ConsumeGas(gasLimit+1, "work past the limit")
+			return nil, nil
+		})
+		require.ErrorIs(t, err, vm.ErrOutOfGas)
+		require.Zero(t, contract.Gas, "an out-of-gas action must use up the contract's remaining gas")
 	})
 }
