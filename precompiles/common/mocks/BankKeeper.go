@@ -99,6 +99,31 @@ func (_m *BankKeeper) GetSupply(ctx context.Context, denom string) types.Coin {
 	return r0
 }
 
+// IsSendEnabledCoins provides a mock function with given fields: ctx, coins
+func (_m *BankKeeper) IsSendEnabledCoins(ctx context.Context, coins ...types.Coin) error {
+	_va := make([]interface{}, len(coins))
+	for _i := range coins {
+		_va[_i] = coins[_i]
+	}
+	var _ca []interface{}
+	_ca = append(_ca, ctx)
+	_ca = append(_ca, _va...)
+	ret := _m.Called(_ca...)
+
+	if len(ret) == 0 {
+		panic("no return value specified for IsSendEnabledCoins")
+	}
+
+	var r0 error
+	if rf, ok := ret.Get(0).(func(context.Context, ...types.Coin) error); ok {
+		r0 = rf(ctx, coins...)
+	} else {
+		r0 = ret.Error(0)
+	}
+
+	return r0
+}
+
 // IterateAccountBalances provides a mock function with given fields: ctx, account, cb
 func (_m *BankKeeper) IterateAccountBalances(ctx context.Context, account types.AccAddress, cb func(types.Coin) bool) {
 	_m.Called(ctx, account, cb)
