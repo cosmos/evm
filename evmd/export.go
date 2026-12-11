@@ -71,7 +71,11 @@ func (app *EVMD) prepForZeroHeightGenesis(ctx sdk.Context, jailAllowedAddrs []st
 
 	// withdraw all validator commission
 	if err := app.StakingKeeper.IterateValidators(ctx, func(_ int64, val stakingtypes.ValidatorI) (stop bool) {
-		_, _ = app.DistrKeeper.WithdrawValidatorCommission(ctx, sdk.ValAddress(val.GetOperator()))
+		valAddrBz, err := app.StakingKeeper.ValidatorAddressCodec().StringToBytes(val.GetOperator())
+		if err != nil {
+			panic(err)
+		}
+		_, _ = app.DistrKeeper.WithdrawValidatorCommission(ctx, sdk.ValAddress(valAddrBz))
 		return false
 	}); err != nil {
 		return err
@@ -84,10 +88,11 @@ func (app *EVMD) prepForZeroHeightGenesis(ctx sdk.Context, jailAllowedAddrs []st
 	}
 
 	for _, delegation := range dels {
-		valAddr, err := sdk.ValAddressFromBech32(delegation.ValidatorAddress)
+		valAddrBz, err := app.StakingKeeper.ValidatorAddressCodec().StringToBytes(delegation.ValidatorAddress)
 		if err != nil {
 			panic(err)
 		}
+		valAddr := sdk.ValAddress(valAddrBz)
 
 		delAddr := sdk.MustAccAddressFromBech32(delegation.DelegatorAddress)
 
@@ -96,10 +101,11 @@ func (app *EVMD) prepForZeroHeightGenesis(ctx sdk.Context, jailAllowedAddrs []st
 
 	// reinitialize all delegations
 	for _, del := range dels {
-		valAddr, err := sdk.ValAddressFromBech32(del.ValidatorAddress)
+		valAddrBz, err := app.StakingKeeper.ValidatorAddressCodec().StringToBytes(del.ValidatorAddress)
 		if err != nil {
 			panic(err)
 		}
+		valAddr := sdk.ValAddress(valAddrBz)
 		delAddr := sdk.MustAccAddressFromBech32(del.DelegatorAddress)
 
 		if err := app.DistrKeeper.Hooks().BeforeDelegationCreated(ctx, delAddr, valAddr); err != nil {
@@ -125,8 +131,14 @@ func (app *EVMD) prepForZeroHeightGenesis(ctx sdk.Context, jailAllowedAddrs []st
 
 	// reinitialize all validators
 	err = app.StakingKeeper.IterateValidators(ctx, func(_ int64, val stakingtypes.ValidatorI) (stop bool) {
+		valAddrBz, err := app.StakingKeeper.ValidatorAddressCodec().StringToBytes(val.GetOperator())
+		if err != nil {
+			panic(err)
+		}
+		valAddr := sdk.ValAddress(valAddrBz)
+
 		// donate any unwithdrawn outstanding reward fraction tokens to the community pool
-		scraps, err := app.DistrKeeper.GetValidatorOutstandingRewardsCoins(ctx, sdk.ValAddress(val.GetOperator()))
+		scraps, err := app.DistrKeeper.GetValidatorOutstandingRewardsCoins(ctx, valAddr)
 		if err != nil {
 			return true
 		}
@@ -140,7 +152,7 @@ func (app *EVMD) prepForZeroHeightGenesis(ctx sdk.Context, jailAllowedAddrs []st
 			return true
 		}
 
-		err = app.DistrKeeper.Hooks().AfterValidatorCreated(ctx, sdk.ValAddress(val.GetOperator()))
+		err = app.DistrKeeper.Hooks().AfterValidatorCreated(ctx, valAddr)
 		// this lets us stop in case there's an error
 		return err != nil
 	})

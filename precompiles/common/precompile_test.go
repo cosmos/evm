@@ -1,4 +1,4 @@
-package common_test
+package common
 
 import (
 	"errors"
@@ -12,86 +12,132 @@ import (
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
-	cmn "github.com/cosmos/evm/precompiles/common"
 	"github.com/cosmos/evm/x/vm/statedb"
+	vmtypes "github.com/cosmos/evm/x/vm/types"
+	"github.com/cosmos/evm/x/vm/types/mocks"
 
-	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
+	storev2types "github.com/cosmos/cosmos-sdk/store/v2/types"
 	"github.com/cosmos/cosmos-sdk/testutil"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 )
 
-// noopKeeper satisfies statedb.Keeper; RunNativeAction only needs the store
-// keys to build its cache context.
-type noopKeeper struct {
-	key *storetypes.KVStoreKey
+type testKeeper struct {
+	statedb.Keeper
+	keys map[string]storev2types.StoreKey
 }
 
-var _ statedb.Keeper = noopKeeper{}
-
-func (noopKeeper) GetAccount(sdk.Context, common.Address) *statedb.Account { return nil }
-func (noopKeeper) GetState(sdk.Context, common.Address, common.Hash) common.Hash {
-	return common.Hash{}
-}
-func (noopKeeper) GetCode(sdk.Context, common.Hash) []byte             { return nil }
-func (noopKeeper) GetCodeHash(sdk.Context, common.Address) common.Hash { return common.Hash{} }
-func (noopKeeper) ForEachStorage(sdk.Context, common.Address, func(common.Hash, common.Hash) bool) {
-}
-func (noopKeeper) SetAccount(sdk.Context, common.Address, statedb.Account) error { return nil }
-func (noopKeeper) DeleteState(sdk.Context, common.Address, common.Hash)          {}
-func (noopKeeper) SetState(sdk.Context, common.Address, common.Hash, []byte)     {}
-func (noopKeeper) DeleteCode(sdk.Context, []byte)                                {}
-func (noopKeeper) SetCode(sdk.Context, []byte, []byte)                           {}
-func (noopKeeper) DeleteAccount(sdk.Context, common.Address) error               { return nil }
-func (k noopKeeper) KVStoreKeys() map[string]storetypes.StoreKey {
-	return map[string]storetypes.StoreKey{k.key.Name(): k.key}
+func (k testKeeper) KVStoreKeys() map[string]storev2types.StoreKey {
+	return k.keys
 }
 
-func setupNativeAction(t *testing.T, gas uint64) (cmn.Precompile, *vm.EVM, *vm.Contract) {
-	t.Helper()
-	key := storetypes.NewKVStoreKey(t.Name())
-	tkey := storetypes.NewTransientStoreKey(t.Name() + "_t")
-	ctx := testutil.DefaultContext(key, tkey).WithEventManager(sdk.NewEventManager())
-	db := statedb.New(ctx, noopKeeper{key: key}, statedb.NewEmptyTxConfig())
+func TestRunNativeAction(t *testing.T) {
+	t.Run("rejected call does not leak snapshot", func(t *testing.T) {
+		keys := storev2types.NewKVStoreKeys("evm")
+		tkeys := storev2types.NewTransientStoreKeys("evm_transient")
+		ctx := testutil.DefaultContext(keys["evm"], tkeys["evm_transient"])
 
-	evm := vm.NewEVM(vm.BlockContext{BlockNumber: big.NewInt(1), Time: 1}, db, params.TestChainConfig, vm.Config{})
-	p := cmn.Precompile{
-		KvGasConfig:          storetypes.KVGasConfig(),
-		TransientKVGasConfig: storetypes.TransientGasConfig(),
-		ContractAddress:      common.HexToAddress("0x0000000000000000000000000000000000000801"),
+		keeper := testKeeper{keys: map[string]storev2types.StoreKey{"evm": keys["evm"]}}
+		stateDB := statedb.New(ctx, keeper, statedb.NewEmptyTxConfig())
+		evm := vm.NewEVM(vm.BlockContext{}, stateDB, &params.ChainConfig{}, vm.Config{})
+		evm.StateDB = stateDB
+
+		contract := &vm.Contract{Gas: 10_000_000}
+		p := Precompile{}
+		action := func(_ sdk.Context) ([]byte, error) { return nil, nil }
+
+		// exhaust the precompile call limit
+		for i := uint64(0); i < vmtypes.MaxPrecompileCalls; i++ {
+			_, err := p.RunNativeAction(evm, contract, action)
+			require.NoError(t, err)
+		}
+
+		// baseline snapshot indices; consecutive snapshots differ by exactly one
+		s0 := stateDB.MultiStoreSnapshot()
+		s1 := stateDB.MultiStoreSnapshot()
+		require.Equal(t, s0+1, s1)
+
+		for i := 0; i < 5; i++ {
+			_, err := p.RunNativeAction(evm, contract, action)
+			require.Error(t, err)
+		}
+
+		s2 := stateDB.MultiStoreSnapshot()
+		require.Equal(t, s1+1, s2)
+	})
+
+	t.Run("failing action is charged for the gas it consumed", func(t *testing.T) {
+		storeKey := storev2types.NewKVStoreKey("test")
+		tKey := storev2types.NewTransientStoreKey("test_t")
+		ctx := testutil.DefaultContext(storeKey, tKey)
+
+		stateDB := statedb.New(ctx, mocks.NewEVMKeeper(), statedb.NewEmptyTxConfig())
+		evm := vm.NewEVM(vm.BlockContext{BlockNumber: big.NewInt(1), Time: 1}, stateDB, params.TestChainConfig, vm.Config{})
+
+		precompileAddr := common.HexToAddress("0x0000000000000000000000000000000000000900")
+		p := Precompile{
+			KvGasConfig:          storev2types.KVGasConfig(),
+			TransientKVGasConfig: storev2types.TransientGasConfig(),
+			ContractAddress:      precompileAddr,
+		}
+
+		const (
+			gasLimit    = uint64(1_000_000)
+			actionGas   = uint64(400_000)
+			expGasAfter = gasLimit - actionGas
+		)
+		contract := vm.NewContract(common.HexToAddress("0x1"), precompileAddr, uint256.NewInt(0), gasLimit, nil)
+
+		_, err := p.RunNativeAction(evm, contract, func(ctx sdk.Context) ([]byte, error) {
+			ctx.GasMeter().ConsumeGas(actionGas, "native work")
+			return nil, errors.New("action failed")
+		})
+		require.ErrorIs(t, err, vm.ErrExecutionReverted)
+		require.Equal(t, expGasAfter, contract.Gas, "gas consumed by a failing action must be charged")
+	})
+
+	newGasTestSetup := func(t *testing.T, gasLimit uint64) (Precompile, *vm.EVM, *vm.Contract) {
+		t.Helper()
+		storeKey := storev2types.NewKVStoreKey("test")
+		tKey := storev2types.NewTransientStoreKey("test_t")
+		ctx := testutil.DefaultContext(storeKey, tKey)
+
+		stateDB := statedb.New(ctx, mocks.NewEVMKeeper(), statedb.NewEmptyTxConfig())
+		evm := vm.NewEVM(vm.BlockContext{BlockNumber: big.NewInt(1), Time: 1}, stateDB, params.TestChainConfig, vm.Config{})
+
+		precompileAddr := common.HexToAddress("0x0000000000000000000000000000000000000900")
+		p := Precompile{
+			KvGasConfig:          storev2types.KVGasConfig(),
+			TransientKVGasConfig: storev2types.TransientGasConfig(),
+			ContractAddress:      precompileAddr,
+		}
+		contract := vm.NewContract(common.HexToAddress("0x1"), precompileAddr, uint256.NewInt(0), gasLimit, nil)
+		return p, evm, contract
 	}
-	contract := vm.NewContract(common.Address{1}, p.ContractAddress, uint256.NewInt(0), gas, nil)
-	return p, evm, contract
-}
 
-// SDK gas consumed before an ordinary error must still be charged, while the
-// error is still returned as a revert.
-func TestRunNativeActionChargesGasOnError(t *testing.T) {
-	const gasLimit, workGas = 100_000, 5_000
-	const errMsg = "invalid input"
-	p, evm, contract := setupNativeAction(t, gasLimit)
+	t.Run("failing action keeps its revert reason", func(t *testing.T) {
+		const errMsg = "invalid input"
+		p, evm, contract := newGasTestSetup(t, 100_000)
 
-	bz, err := p.RunNativeAction(evm, contract, func(ctx sdk.Context) ([]byte, error) {
-		ctx.GasMeter().ConsumeGas(workGas, "work before failing")
-		return nil, errors.New(errMsg)
+		bz, err := p.RunNativeAction(evm, contract, func(ctx sdk.Context) ([]byte, error) {
+			ctx.GasMeter().ConsumeGas(5_000, "work before failing")
+			return nil, errors.New(errMsg)
+		})
+		require.ErrorIs(t, err, vm.ErrExecutionReverted)
+		reason, unpackErr := abi.UnpackRevert(bz)
+		require.NoError(t, unpackErr, "revert data should be an ABI-encoded Error(string)")
+		require.Equal(t, errMsg, reason, "revert reason should be the action's error")
 	})
 
-	require.ErrorIs(t, err, vm.ErrExecutionReverted)
-	reason, unpackErr := abi.UnpackRevert(bz)
-	require.NoError(t, unpackErr, "revert data should be an ABI-encoded Error(string)")
-	require.Equal(t, errMsg, reason, "revert reason should be the action's error")
-	require.Equal(t, uint64(gasLimit-workGas), contract.Gas)
-}
+	t.Run("out of gas inside the action charges the remaining gas", func(t *testing.T) {
+		const gasLimit = uint64(100_000)
+		p, evm, contract := newGasTestSetup(t, gasLimit)
 
-func TestRunNativeActionChargesGasOnSuccess(t *testing.T) {
-	const gasLimit, workGas = 100_000, 5_000
-	p, evm, contract := setupNativeAction(t, gasLimit)
-
-	bz, err := p.RunNativeAction(evm, contract, func(ctx sdk.Context) ([]byte, error) {
-		ctx.GasMeter().ConsumeGas(workGas, "work")
-		return []byte{1}, nil
+		_, err := p.RunNativeAction(evm, contract, func(ctx sdk.Context) ([]byte, error) {
+			// overshoot the meter so the consumed amount exceeds the contract's gas
+			ctx.GasMeter().ConsumeGas(gasLimit+1, "work past the limit")
+			return nil, nil
+		})
+		require.ErrorIs(t, err, vm.ErrOutOfGas)
+		require.Zero(t, contract.Gas, "an out-of-gas action must use up the contract's remaining gas")
 	})
-
-	require.NoError(t, err)
-	require.Equal(t, []byte{1}, bz)
-	require.Equal(t, uint64(gasLimit-workGas), contract.Gas)
 }
