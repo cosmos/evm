@@ -210,11 +210,17 @@ func (m *RecheckMempool) Insert(_ context.Context, tx sdk.Tx) (err error) {
 		ctx, write = m.rechecker.GetContext()
 	}
 
-	if err := m.recheckTx(ctx, tx); err != nil {
+	anteCtx, err := m.recheckTx(ctx, tx)
+	if err != nil {
 		return fmt.Errorf("ante handler failed: %w", err)
 	}
 
-	if err := m.ExtMempool.Insert(ctx, tx); err != nil {
+	var opt sdkmempool.InsertOption
+	if gm := anteCtx.GasMeter(); gm != nil {
+		opt.GasWanted = gm.Limit()
+	}
+
+	if err := m.ExtMempool.Insert(ctx, tx, opt); err != nil {
 		return err
 	}
 
@@ -236,7 +242,7 @@ func (m *RecheckMempool) Insert(_ context.Context, tx sdk.Tx) (err error) {
 // drops the transaction instead of crashing the recheck goroutine or the insert
 // path. The rechecker's branched context is only written on success, so partial
 // state changes from a panicked run are discarded.
-func (m *RecheckMempool) recheckTx(ctx sdk.Context, tx sdk.Tx) (err error) {
+func (m *RecheckMempool) recheckTx(ctx sdk.Context, tx sdk.Tx) (anteCtx sdk.Context, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			m.logger.Error("ante handler panicked during recheck", "panic", r)
@@ -244,8 +250,7 @@ func (m *RecheckMempool) recheckTx(ctx sdk.Context, tx sdk.Tx) (err error) {
 		}
 	}()
 
-	_, err = m.rechecker.RecheckCosmos(ctx, tx)
-	return err
+	return m.rechecker.RecheckCosmos(ctx, tx)
 }
 
 // Remove is a noop for this pool. All removals are processed during the async
@@ -469,7 +474,7 @@ func (m *RecheckMempool) runRecheck(done chan struct{}, newHead *ethtypes.Header
 			return
 		}
 
-		txn := iter.Tx()
+		txn := iter.Tx().Tx
 		if txn == nil {
 			break
 		}
@@ -493,7 +498,7 @@ func (m *RecheckMempool) runRecheck(done chan struct{}, newHead *ethtypes.Header
 		keepFuturesOnError := false
 		if !invalidTx {
 			ctx, write := m.rechecker.GetContext()
-			err := m.recheckTx(ctx, txn)
+			_, err := m.recheckTx(ctx, txn)
 			if err == nil {
 				write()
 				m.markTxRechecked(txn)
@@ -510,7 +515,15 @@ func (m *RecheckMempool) runRecheck(done chan struct{}, newHead *ethtypes.Header
 			// nonce became too low. we still remove this tx, but we do not
 			// want to cascade and evict the signer's tx at nonce+1 since
 			// that may still be valid at the correct nonce.
-			if errors.Is(err, sdkerrors.ErrWrongSequence) {
+			//
+			// a timeout error is handled the same way. once a timeout-bound
+			// tx is committed at its last valid height, its recheck fails on
+			// the timeout check, which runs before the sequence check. the
+			// signer's tx at nonce+1 is still rechecked on its own and is
+			// removed there if the timed-out tx was never committed.
+			if errors.Is(err, sdkerrors.ErrWrongSequence) ||
+				errors.Is(err, sdkerrors.ErrTxTimeoutHeight) ||
+				errors.Is(err, sdkerrors.ErrTxTimeout) {
 				keepFuturesOnError = true
 			}
 		}
