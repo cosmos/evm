@@ -3,11 +3,11 @@ package tracer
 import (
 	"errors"
 	"math/big"
+	"reflect"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/tracing"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/params"
 )
 
 // Manager dispatches EVM tracing events to a base tracer and application tracers.
@@ -130,15 +130,25 @@ func (m *Manager) remove(id uint64) {
 }
 
 func (m *Manager) rebuild() {
-	ordered := make([]tracing.Hooks, 0, 1+len(m.applications))
-	if m.base != nil {
-		ordered = append(ordered, *m.base)
-	}
-	for _, entry := range m.applications {
-		ordered = append(ordered, entry.hooks)
+	var base tracing.Hooks
+	switch {
+	case m.base == nil && len(m.applications) == 0:
+	case m.base != nil && len(m.applications) == 0:
+		base = *m.base
+	case m.base == nil && len(m.applications) == 1:
+		base = m.applications[0].hooks
+	default:
+		ordered := make([]tracing.Hooks, 0, 1+len(m.applications))
+		if m.base != nil {
+			ordered = append(ordered, *m.base)
+		}
+		for _, entry := range m.applications {
+			ordered = append(ordered, entry.hooks)
+		}
+		base = compose(ordered)
 	}
 
-	composed := m.withCallTracking(compose(ordered))
+	composed := m.withCallTracking(base)
 	*m.hooks = composed
 	composed.OnTxStart = nil
 	composed.OnTxEnd = nil
@@ -188,244 +198,140 @@ func (m *Manager) callDepthOffset() int {
 }
 
 func compose(hooks []tracing.Hooks) tracing.Hooks {
-	var out tracing.Hooks
+	switch len(hooks) {
+	case 0:
+		return tracing.Hooks{}
+	case 1:
+		return hooks[0]
+	}
 
-	if anyHook(hooks, func(h tracing.Hooks) bool { return h.OnTxStart != nil }) {
-		out.OnTxStart = func(vm *tracing.VMContext, tx *ethtypes.Transaction, from common.Address) {
-			for i := range hooks {
-				if fn := hooks[i].OnTxStart; fn != nil {
-					fn(vm, tx, from)
-				}
+	var out tracing.Hooks
+	composeHotHooks(hooks, &out)
+
+	outVal := reflect.ValueOf(&out).Elem()
+	for field := range outVal.NumField() {
+		if !outVal.Field(field).IsNil() {
+			continue
+		}
+		var fns []reflect.Value
+		for i := range hooks {
+			if fn := reflect.ValueOf(hooks[i]).Field(field); !fn.IsNil() {
+				fns = append(fns, fn)
 			}
 		}
-	}
-	if anyHook(hooks, func(h tracing.Hooks) bool { return h.OnTxEnd != nil }) {
-		out.OnTxEnd = func(receipt *ethtypes.Receipt, err error) {
-			for i := range hooks {
-				if fn := hooks[i].OnTxEnd; fn != nil {
-					fn(receipt, err)
+		switch len(fns) {
+		case 0:
+		case 1:
+			outVal.Field(field).Set(fns[0])
+		default:
+			outVal.Field(field).Set(reflect.MakeFunc(outVal.Field(field).Type(), func(args []reflect.Value) []reflect.Value {
+				for _, fn := range fns {
+					fn.Call(args)
 				}
-			}
-		}
-	}
-	if anyHook(hooks, func(h tracing.Hooks) bool { return h.OnEnter != nil }) {
-		out.OnEnter = func(depth int, typ byte, from, to common.Address, input []byte, gas uint64, value *big.Int) {
-			for i := range hooks {
-				if fn := hooks[i].OnEnter; fn != nil {
-					fn(depth, typ, from, to, input, gas, value)
-				}
-			}
-		}
-	}
-	if anyHook(hooks, func(h tracing.Hooks) bool { return h.OnExit != nil }) {
-		out.OnExit = func(depth int, output []byte, gasUsed uint64, err error, reverted bool) {
-			for i := range hooks {
-				if fn := hooks[i].OnExit; fn != nil {
-					fn(depth, output, gasUsed, err, reverted)
-				}
-			}
-		}
-	}
-	if anyHook(hooks, func(h tracing.Hooks) bool { return h.OnOpcode != nil }) {
-		out.OnOpcode = func(pc uint64, op byte, gas, cost uint64, scope tracing.OpContext, returnData []byte, depth int, err error) {
-			for i := range hooks {
-				if fn := hooks[i].OnOpcode; fn != nil {
-					fn(pc, op, gas, cost, scope, returnData, depth, err)
-				}
-			}
-		}
-	}
-	if anyHook(hooks, func(h tracing.Hooks) bool { return h.OnFault != nil }) {
-		out.OnFault = func(pc uint64, op byte, gas, cost uint64, scope tracing.OpContext, depth int, err error) {
-			for i := range hooks {
-				if fn := hooks[i].OnFault; fn != nil {
-					fn(pc, op, gas, cost, scope, depth, err)
-				}
-			}
-		}
-	}
-	if anyHook(hooks, func(h tracing.Hooks) bool { return h.OnGasChange != nil }) {
-		out.OnGasChange = func(oldGas, newGas uint64, reason tracing.GasChangeReason) {
-			for i := range hooks {
-				if fn := hooks[i].OnGasChange; fn != nil {
-					fn(oldGas, newGas, reason)
-				}
-			}
-		}
-	}
-	if anyHook(hooks, func(h tracing.Hooks) bool { return h.OnBlockchainInit != nil }) {
-		out.OnBlockchainInit = func(config *params.ChainConfig) {
-			for i := range hooks {
-				if fn := hooks[i].OnBlockchainInit; fn != nil {
-					fn(config)
-				}
-			}
-		}
-	}
-	if anyHook(hooks, func(h tracing.Hooks) bool { return h.OnClose != nil }) {
-		out.OnClose = func() {
-			for i := range hooks {
-				if fn := hooks[i].OnClose; fn != nil {
-					fn()
-				}
-			}
-		}
-	}
-	if anyHook(hooks, func(h tracing.Hooks) bool { return h.OnBlockStart != nil }) {
-		out.OnBlockStart = func(event tracing.BlockEvent) {
-			for i := range hooks {
-				if fn := hooks[i].OnBlockStart; fn != nil {
-					fn(event)
-				}
-			}
-		}
-	}
-	if anyHook(hooks, func(h tracing.Hooks) bool { return h.OnBlockEnd != nil }) {
-		out.OnBlockEnd = func(err error) {
-			for i := range hooks {
-				if fn := hooks[i].OnBlockEnd; fn != nil {
-					fn(err)
-				}
-			}
-		}
-	}
-	if anyHook(hooks, func(h tracing.Hooks) bool { return h.OnSkippedBlock != nil }) {
-		out.OnSkippedBlock = func(event tracing.BlockEvent) {
-			for i := range hooks {
-				if fn := hooks[i].OnSkippedBlock; fn != nil {
-					fn(event)
-				}
-			}
-		}
-	}
-	if anyHook(hooks, func(h tracing.Hooks) bool { return h.OnGenesisBlock != nil }) {
-		out.OnGenesisBlock = func(genesis *ethtypes.Block, alloc ethtypes.GenesisAlloc) {
-			for i := range hooks {
-				if fn := hooks[i].OnGenesisBlock; fn != nil {
-					fn(genesis, alloc)
-				}
-			}
-		}
-	}
-	if anyHook(hooks, func(h tracing.Hooks) bool { return h.OnSystemCallStart != nil }) {
-		out.OnSystemCallStart = func() {
-			for i := range hooks {
-				if fn := hooks[i].OnSystemCallStart; fn != nil {
-					fn()
-				}
-			}
-		}
-	}
-	if anyHook(hooks, func(h tracing.Hooks) bool { return h.OnSystemCallStartV2 != nil }) {
-		out.OnSystemCallStartV2 = func(vm *tracing.VMContext) {
-			for i := range hooks {
-				if fn := hooks[i].OnSystemCallStartV2; fn != nil {
-					fn(vm)
-				}
-			}
-		}
-	}
-	if anyHook(hooks, func(h tracing.Hooks) bool { return h.OnSystemCallEnd != nil }) {
-		out.OnSystemCallEnd = func() {
-			for i := range hooks {
-				if fn := hooks[i].OnSystemCallEnd; fn != nil {
-					fn()
-				}
-			}
-		}
-	}
-	if anyHook(hooks, func(h tracing.Hooks) bool { return h.OnStateUpdate != nil }) {
-		out.OnStateUpdate = func(update *tracing.StateUpdate) {
-			for i := range hooks {
-				if fn := hooks[i].OnStateUpdate; fn != nil {
-					fn(update)
-				}
-			}
-		}
-	}
-	if anyHook(hooks, func(h tracing.Hooks) bool { return h.OnBalanceChange != nil }) {
-		out.OnBalanceChange = func(address common.Address, previous, current *big.Int, reason tracing.BalanceChangeReason) {
-			for i := range hooks {
-				if fn := hooks[i].OnBalanceChange; fn != nil {
-					fn(address, previous, current, reason)
-				}
-			}
-		}
-	}
-	if anyHook(hooks, func(h tracing.Hooks) bool { return h.OnNonceChange != nil }) {
-		out.OnNonceChange = func(address common.Address, previous, current uint64) {
-			for i := range hooks {
-				if fn := hooks[i].OnNonceChange; fn != nil {
-					fn(address, previous, current)
-				}
-			}
-		}
-	}
-	if anyHook(hooks, func(h tracing.Hooks) bool { return h.OnNonceChangeV2 != nil }) {
-		out.OnNonceChangeV2 = func(address common.Address, previous, current uint64, reason tracing.NonceChangeReason) {
-			for i := range hooks {
-				if fn := hooks[i].OnNonceChangeV2; fn != nil {
-					fn(address, previous, current, reason)
-				}
-			}
-		}
-	}
-	if anyHook(hooks, func(h tracing.Hooks) bool { return h.OnCodeChange != nil }) {
-		out.OnCodeChange = func(address common.Address, previousHash common.Hash, previousCode []byte, hash common.Hash, code []byte) {
-			for i := range hooks {
-				if fn := hooks[i].OnCodeChange; fn != nil {
-					fn(address, previousHash, previousCode, hash, code)
-				}
-			}
-		}
-	}
-	if anyHook(hooks, func(h tracing.Hooks) bool { return h.OnCodeChangeV2 != nil }) {
-		out.OnCodeChangeV2 = func(address common.Address, previousHash common.Hash, previousCode []byte, hash common.Hash, code []byte, reason tracing.CodeChangeReason) {
-			for i := range hooks {
-				if fn := hooks[i].OnCodeChangeV2; fn != nil {
-					fn(address, previousHash, previousCode, hash, code, reason)
-				}
-			}
-		}
-	}
-	if anyHook(hooks, func(h tracing.Hooks) bool { return h.OnStorageChange != nil }) {
-		out.OnStorageChange = func(address common.Address, slot, previous, current common.Hash) {
-			for i := range hooks {
-				if fn := hooks[i].OnStorageChange; fn != nil {
-					fn(address, slot, previous, current)
-				}
-			}
-		}
-	}
-	if anyHook(hooks, func(h tracing.Hooks) bool { return h.OnLog != nil }) {
-		out.OnLog = func(log *ethtypes.Log) {
-			for i := range hooks {
-				if fn := hooks[i].OnLog; fn != nil {
-					fn(log)
-				}
-			}
-		}
-	}
-	if anyHook(hooks, func(h tracing.Hooks) bool { return h.OnBlockHashRead != nil }) {
-		out.OnBlockHashRead = func(blockNumber uint64, hash common.Hash) {
-			for i := range hooks {
-				if fn := hooks[i].OnBlockHashRead; fn != nil {
-					fn(blockNumber, hash)
-				}
-			}
+				return nil
+			}))
 		}
 	}
 
 	return out
 }
 
-func anyHook(hooks []tracing.Hooks, predicate func(tracing.Hooks) bool) bool {
+// composeHotHooks uses typed fan-out closures for per-call/per-opcode/state hooks
+// so multi-tracer execution avoids reflection on hot paths.
+func composeHotHooks(hooks []tracing.Hooks, out *tracing.Hooks) {
+	var (
+		enters     []tracing.EnterHook
+		exits      []tracing.ExitHook
+		opcodes    []tracing.OpcodeHook
+		faults     []tracing.FaultHook
+		gasChanges []tracing.GasChangeHook
+		balances   []tracing.BalanceChangeHook
+		storages   []tracing.StorageChangeHook
+		logs       []tracing.LogHook
+	)
 	for i := range hooks {
-		if predicate(hooks[i]) {
-			return true
+		if h := hooks[i].OnEnter; h != nil {
+			enters = append(enters, h)
+		}
+		if h := hooks[i].OnExit; h != nil {
+			exits = append(exits, h)
+		}
+		if h := hooks[i].OnOpcode; h != nil {
+			opcodes = append(opcodes, h)
+		}
+		if h := hooks[i].OnFault; h != nil {
+			faults = append(faults, h)
+		}
+		if h := hooks[i].OnGasChange; h != nil {
+			gasChanges = append(gasChanges, h)
+		}
+		if h := hooks[i].OnBalanceChange; h != nil {
+			balances = append(balances, h)
+		}
+		if h := hooks[i].OnStorageChange; h != nil {
+			storages = append(storages, h)
+		}
+		if h := hooks[i].OnLog; h != nil {
+			logs = append(logs, h)
 		}
 	}
-	return false
+
+	if len(enters) > 1 {
+		out.OnEnter = func(depth int, typ byte, from, to common.Address, input []byte, gas uint64, value *big.Int) {
+			for _, fn := range enters {
+				fn(depth, typ, from, to, input, gas, value)
+			}
+		}
+	}
+	if len(exits) > 1 {
+		out.OnExit = func(depth int, output []byte, gasUsed uint64, err error, reverted bool) {
+			for _, fn := range exits {
+				fn(depth, output, gasUsed, err, reverted)
+			}
+		}
+	}
+	if len(opcodes) > 1 {
+		out.OnOpcode = func(pc uint64, op byte, gas, cost uint64, scope tracing.OpContext, returnData []byte, depth int, err error) {
+			for _, fn := range opcodes {
+				fn(pc, op, gas, cost, scope, returnData, depth, err)
+			}
+		}
+	}
+	if len(faults) > 1 {
+		out.OnFault = func(pc uint64, op byte, gas, cost uint64, scope tracing.OpContext, depth int, err error) {
+			for _, fn := range faults {
+				fn(pc, op, gas, cost, scope, depth, err)
+			}
+		}
+	}
+	if len(gasChanges) > 1 {
+		out.OnGasChange = func(oldGas, newGas uint64, reason tracing.GasChangeReason) {
+			for _, fn := range gasChanges {
+				fn(oldGas, newGas, reason)
+			}
+		}
+	}
+	if len(balances) > 1 {
+		out.OnBalanceChange = func(address common.Address, previous, current *big.Int, reason tracing.BalanceChangeReason) {
+			for _, fn := range balances {
+				fn(address, previous, current, reason)
+			}
+		}
+	}
+	if len(storages) > 1 {
+		out.OnStorageChange = func(address common.Address, slot, previous, current common.Hash) {
+			for _, fn := range storages {
+				fn(address, slot, previous, current)
+			}
+		}
+	}
+	if len(logs) > 1 {
+		out.OnLog = func(log *ethtypes.Log) {
+			for _, fn := range logs {
+				fn(log)
+			}
+		}
+	}
 }
 
 // Journal returns the application execution journal, or nil when none is installed.

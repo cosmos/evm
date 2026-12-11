@@ -297,18 +297,35 @@ func TestManagerNestedHooksPreserveCallTracerStack(t *testing.T) {
 
 func TestManagerPreservesEveryHookField(t *testing.T) {
 	hooksType := reflect.TypeOf(tracing.Hooks{})
-	hooksValue := reflect.New(hooksType).Elem()
-	for i := 0; i < hooksType.NumField(); i++ {
-		fieldType := hooksType.Field(i).Type
-		hooksValue.Field(i).Set(reflect.MakeFunc(fieldType, func(_ []reflect.Value) []reflect.Value {
-			return nil
-		}))
+	makePopulated := func(counts []int) *tracing.Hooks {
+		hooksValue := reflect.New(hooksType).Elem()
+		for i := range hooksType.NumField() {
+			fieldIndex := i
+			fieldType := hooksType.Field(i).Type
+			hooksValue.Field(i).Set(reflect.MakeFunc(fieldType, func(_ []reflect.Value) []reflect.Value {
+				counts[fieldIndex]++
+				return nil
+			}))
+		}
+		return hooksValue.Addr().Interface().(*tracing.Hooks)
 	}
 
-	base := hooksValue.Addr().Interface().(*tracing.Hooks)
-	dispatcherValue := reflect.ValueOf(New(base).Hooks()).Elem()
-	for i := 0; i < hooksType.NumField(); i++ {
-		require.Falsef(t, dispatcherValue.Field(i).IsNil(), "hook %s was not composed", hooksType.Field(i).Name)
+	firstCounts := make([]int, hooksType.NumField())
+	secondCounts := make([]int, hooksType.NumField())
+	manager := New(makePopulated(firstCounts))
+	manager.InstallApplication(newTestTracer(makePopulated(secondCounts)))
+
+	dispatcherValue := reflect.ValueOf(manager.Hooks()).Elem()
+	for i := range hooksType.NumField() {
+		field := dispatcherValue.Field(i)
+		require.Falsef(t, field.IsNil(), "hook %s was not composed", hooksType.Field(i).Name)
+		args := make([]reflect.Value, field.Type().NumIn())
+		for j := range args {
+			args[j] = reflect.Zero(field.Type().In(j))
+		}
+		field.Call(args)
+		require.Equalf(t, 1, firstCounts[i], "base hook %s was not called", hooksType.Field(i).Name)
+		require.Equalf(t, 1, secondCounts[i], "application hook %s was not called", hooksType.Field(i).Name)
 	}
 }
 
