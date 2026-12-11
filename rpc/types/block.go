@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"strconv"
 	"strings"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
-	"github.com/spf13/cast"
 	"google.golang.org/grpc/metadata"
 
 	"github.com/cosmos/evm/utils"
@@ -93,7 +93,10 @@ func (bn *BlockNumber) UnmarshalJSON(data []byte) error {
 
 	blckNum, err := hexutil.DecodeUint64(input)
 	if errors.Is(err, hexutil.ErrMissingPrefix) {
-		blckNum = cast.ToUint64(input)
+		blckNum, err = strconv.ParseUint(input, 10, 64)
+		if err != nil {
+			return fmt.Errorf("invalid block number %q", input)
+		}
 	} else if err != nil {
 		return err
 	}
