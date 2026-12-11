@@ -5,14 +5,23 @@ import (
 	"errors"
 	"math/big"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/tracing"
+	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/core/vm"
+	"github.com/ethereum/go-ethereum/params"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
+
+	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 
 	"github.com/cosmos/evm/x/vm/statedb"
 	vmtracer "github.com/cosmos/evm/x/vm/tracer"
+	"github.com/cosmos/evm/x/vm/tracer/application"
+	"github.com/cosmos/evm/x/vm/types"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 )
@@ -165,4 +174,48 @@ func TestPrepareTracingStopsOnFactoryError(t *testing.T) {
 	require.Nil(t, hooks)
 	require.Equal(t, []int{0, 1}, factoryCalls)
 	require.Equal(t, "initialized", actualCtx.Value(contextKey{}))
+}
+
+type stubTransferState struct {
+	vm.StateDB
+	balance uint256.Int
+}
+
+func (s *stubTransferState) AddBalance(common.Address, *uint256.Int, tracing.BalanceChangeReason) uint256.Int {
+	return s.balance
+}
+
+func (s *stubTransferState) SubBalance(common.Address, *uint256.Int, tracing.BalanceChangeReason) uint256.Int {
+	return s.balance
+}
+
+func TestNativeTransferJournalInstalledAtTransactionStart(t *testing.T) {
+	configurator := types.NewEVMConfigurator()
+	configurator.ResetTestConfig()
+	require.NoError(t, types.SetChainConfig(types.DefaultChainConfig(0)))
+	t.Cleanup(configurator.ResetTestConfig)
+
+	collector := application.NewCollector()
+	var manager *vmtracer.Manager
+	manager = vmtracer.New(&tracing.Hooks{OnTxStart: func(*tracing.VMContext, *ethtypes.Transaction, common.Address) {
+		manager.InstallApplication(collector)
+		manager.SetCodeReader(func(common.Address) []byte { return nil })
+	}})
+	ctx := vmtracer.WithManager(sdk.Context{}.WithContext(context.Background()).
+		WithBlockHeader(cmtproto.Header{Height: 1, Time: time.Unix(1, 0)}).
+		WithConsensusParams(cmtproto.ConsensusParams{Block: &cmtproto.BlockParams{MaxGas: 30_000_000}}), manager)
+	k := Keeper{}
+	state := &stubTransferState{}
+	evm, restore := k.newEVMWithOverridePrecompiles(ctx, core.Message{}, &statedb.EVMConfig{Params: types.DefaultParams()}, manager.Hooks(), state, true)
+	defer restore()
+	from, to := common.Address{1}, common.Address{2}
+	manager.Hooks().OnTxStart(nil, nil, from)
+	manager.Hooks().OnEnter(0, byte(vm.CALL), from, to, nil, 100, big.NewInt(7))
+	evm.Context.Transfer(state, from, to, uint256.NewInt(7), &params.Rules{})
+	manager.Hooks().OnExit(0, nil, 0, nil, false)
+	require.NoError(t, collector.Error())
+	facts := collector.Observations()
+	require.Len(t, facts, 3)
+	require.Equal(t, vmtracer.NativeTransfer, facts[1].Kind)
+	require.Equal(t, big.NewInt(7), facts[1].Amount)
 }
