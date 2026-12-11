@@ -1,12 +1,15 @@
 package eip712_test
 
 import (
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/reflect/protoregistry"
 
+	"github.com/cosmos/evm/crypto/ethsecp256k1"
 	"github.com/cosmos/evm/ethereum/eip712"
 
 	"cosmossdk.io/math"
@@ -37,7 +40,9 @@ func buildProtobufSignDocBytes(t *testing.T, granter, payer string, body *txtype
 	require.NoError(t, err)
 	cryptocodec.RegisterInterfaces(registry)
 	banktypes.RegisterInterfaces(registry)
-	eip712.SetEncodingConfig(codec.NewLegacyAmino(), registry, 9000)
+	amino := codec.NewLegacyAmino()
+	banktypes.RegisterLegacyAminoCodec(amino)
+	eip712.SetEncodingConfig(amino, registry, 9000)
 
 	priv := secp256k1.GenPrivKey()
 	addr := sdk.AccAddress(priv.PubKey().Address())
@@ -112,4 +117,107 @@ func TestGetEIP712TypedDataForMsgRejectsUnsupportedFields(t *testing.T) {
 			require.Contains(t, err.Error(), "body contains unsupported fields")
 		})
 	}
+}
+
+// buildMultiMsgSendBody returns a TxBody containing num MsgSend messages from a
+// single signer.
+func buildMultiMsgSendBody(t *testing.T, num int) *txtypes.TxBody {
+	t.Helper()
+
+	priv := secp256k1.GenPrivKey()
+	addr := sdk.AccAddress(priv.PubKey().Address())
+
+	msgAnys := make([]*codectypes.Any, num)
+	for i := range msgAnys {
+		msgSend := banktypes.NewMsgSend(addr, addr, sdk.NewCoins(sdk.NewCoin(sdk.DefaultBondDenom, math.NewInt(1))))
+		msgAny, err := codectypes.NewAnyWithValue(msgSend)
+		require.NoError(t, err)
+		msgAnys[i] = msgAny
+	}
+
+	return &txtypes.TxBody{Messages: msgAnys}
+}
+
+func TestGetEIP712TypedDataForMsgRejectsTooManyMessages(t *testing.T) {
+	testCases := []struct {
+		name string
+		num  int
+	}{
+		{"protobuf above limit", 33},
+		{"legacy above limit", 33},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			signDocBz := buildProtobufSignDocBytes(t, "", "", buildMultiMsgSendBody(t, tc.num))
+
+			var err error
+			if strings.Contains(tc.name, "legacy") {
+				_, err = eip712.LegacyGetEIP712TypedDataForMsg(signDocBz, 9000)
+			} else {
+				_, err = eip712.GetEIP712TypedDataForMsg(signDocBz)
+			}
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "exceeds the maximum")
+		})
+	}
+}
+
+func TestGetEIP712TypedDataForMsgAcceptsMaxMessages(t *testing.T) {
+	signDocBz := buildProtobufSignDocBytes(t, "", "", buildMultiMsgSendBody(t, 32))
+
+	_, err := eip712.GetEIP712TypedDataForMsg(signDocBz)
+	require.NoError(t, err)
+
+	_, err = eip712.LegacyGetEIP712TypedDataForMsg(signDocBz, 9000)
+	require.NoError(t, err)
+}
+
+// TestVerifySignatureLargeMultiSendBoundedWork checks that the EIP-712 fallback
+// taken for an invalid signature does bounded work on a single message with a
+// large nested collection, rather than rewriting the collection once per element.
+func TestVerifySignatureLargeMultiSendBoundedWork(t *testing.T) {
+	const numOutputs = 12000
+
+	priv, err := ethsecp256k1.GenerateKey()
+	require.NoError(t, err)
+	addr := sdk.AccAddress(priv.PubKey().Address())
+
+	coin := sdk.NewCoins(sdk.NewCoin("atest", math.NewInt(1)))
+	outputs := make([]banktypes.Output, numOutputs)
+	for i := range outputs {
+		outputs[i] = banktypes.NewOutput(addr, coin)
+	}
+	input := banktypes.NewInput(addr, sdk.NewCoins(sdk.NewCoin("atest", math.NewInt(numOutputs))))
+	require.NoError(t, banktypes.ValidateInputOutputs(input, outputs))
+
+	msgAny, err := codectypes.NewAnyWithValue(banktypes.NewMsgMultiSend(input, outputs))
+	require.NoError(t, err)
+	signDocBz := buildProtobufSignDocBytes(t, "", "", &txtypes.TxBody{Messages: []*codectypes.Any{msgAny}})
+
+	// The payload is convertible, so the fallback performs the full conversion.
+	_, err = eip712.GetEIP712TypedDataForMsg(signDocBz)
+	require.NoError(t, err)
+
+	pubKey := priv.PubKey()
+
+	// Control: a valid signature over the same payload verifies.
+	validSig, err := priv.Sign(signDocBz)
+	require.NoError(t, err)
+	require.True(t, pubKey.VerifySignature(signDocBz, validSig))
+
+	// An invalid signature falls back to both EIP-712 encodings.
+	invalidSig := make([]byte, 65)
+	invalidSig[0] = 1
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	require.False(t, pubKey.VerifySignature(signDocBz, invalidSig))
+	runtime.ReadMemStats(&after)
+
+	// Quadratic conversion of this payload allocates tens of gigabytes; linear
+	// conversion stays within a bounded multiple of the payload size.
+	allocated := after.TotalAlloc - before.TotalAlloc
+	require.Less(t, allocated, uint64(1000*len(signDocBz)), "EIP-712 fallback allocated %d bytes for a %d byte payload", allocated, len(signDocBz))
 }
