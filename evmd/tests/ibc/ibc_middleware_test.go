@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 	"testing"
 
@@ -26,6 +27,7 @@ import (
 	callbacktypes "github.com/cosmos/evm/x/ibc/callbacks/types"
 	"github.com/cosmos/evm/x/vm/statedb"
 	evmtypes "github.com/cosmos/evm/x/vm/types"
+	ibccallbacktypes "github.com/cosmos/ibc-go/v11/modules/apps/callbacks/types"
 	ibctransfer "github.com/cosmos/ibc-go/v11/modules/apps/transfer"
 	transfertypes "github.com/cosmos/ibc-go/v11/modules/apps/transfer/types"
 	clienttypes "github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
@@ -158,11 +160,13 @@ func (suite *MiddlewareTestSuite) TestOnRecvPacketWithCallback() {
 	var path *evmibctesting.Path
 	var data transfertypes.InternalTransferRepresentation
 
+	unspentTokensAck := channeltypes.NewErrorAcknowledgement(types.ErrEVMCall)
 	testCases := []struct {
-		name     string
-		malleate func()
-		memo     func() string
-		expError string
+		name             string
+		malleate         func()
+		memo             func() string
+		expError         string
+		expCallbackError string
 	}{
 		// SUCCESS CASES
 		{
@@ -321,7 +325,9 @@ func (suite *MiddlewareTestSuite) TestOnRecvPacketWithCallback() {
 					}
 				}`, contractAddr, 1_000_000, packedBytes)
 			},
-			expError: "ABCI code: 8",
+			// The zero-value transfer succeeds, leaving the entire packet amount at the isolated address.
+			expError:         unspentTokensAck.GetError(),
+			expCallbackError: fmt.Sprintf("receiver has %s unrecoverable tokens after callback", ibctesting.DefaultCoinAmount),
 		},
 
 		// FAILURE CASES - Gas Issues
@@ -450,8 +456,9 @@ func (suite *MiddlewareTestSuite) TestOnRecvPacketWithCallback() {
 			suite.Require().True(found)
 
 			// Execute the packet
+			recvCtx := suite.evmChainA.GetContext()
 			ack := transferStack.OnRecvPacket(
-				suite.evmChainA.GetContext(),
+				recvCtx,
 				sourceChan.Version,
 				packet,
 				suite.evmChainA.SenderAccount.GetAddress(),
@@ -487,6 +494,14 @@ func (suite *MiddlewareTestSuite) TestOnRecvPacketWithCallback() {
 				ackErr, ok := ackObj.Response.(*channeltypes.Acknowledgement_Error)
 				suite.Require().True(ok)
 				suite.Require().Contains(ackErr.Error, tc.expError)
+
+				if tc.expCallbackError != "" {
+					events := recvCtx.EventManager().Events()
+					suite.Require().True(slices.ContainsFunc(events, func(event sdk.Event) bool {
+						attr, ok := event.GetAttribute(ibccallbacktypes.AttributeKeyCallbackError)
+						return event.Type == ibccallbacktypes.EventTypeDestinationCallback && ok && strings.Contains(attr.Value, tc.expCallbackError)
+					}), "expected destination callback error %q in events %v", tc.expCallbackError, events)
+				}
 			}
 		})
 	}
