@@ -17,17 +17,25 @@ import (
 	sdktestutil "github.com/cosmos/cosmos-sdk/testutil"
 )
 
-func TestAttachTracerManager(t *testing.T) {
+func TestAttachTracerContext(t *testing.T) {
 	type contextKey string
-	const baseValueKey contextKey = "base-value"
+	const (
+		baseValueKey    contextKey = "base-value"
+		factoryValueKey contextKey = "factory-value"
+	)
 	baseValue := &struct{}{}
+	factoryValue := &struct{}{}
 
 	key := storetypes.NewKVStoreKey("execution-context")
 	tkey := storetypes.NewTransientStoreKey("execution-context-transient")
 	ctx := sdktestutil.DefaultContext(key, tkey).WithValue(baseValueKey, baseValue)
 	manager := vmtracer.New(nil)
+	collector := vmglobal.NewCollector()
 
 	db := statedb.New(ctx, NewMockKeeper(), emptyTxConfig)
+	manager.InstallApplication(collector)
+	manager.SetCodeReader(db.GetCode)
+	manager.Hooks().OnEnter(0, byte(vm.CALL), address, address2, nil, 100, nil)
 	baseStore := db.GetContext().MultiStore()
 	baseEvents := db.GetContext().EventManager()
 	baseGasMeter := db.GetContext().GasMeter()
@@ -38,15 +46,21 @@ func TestAttachTracerManager(t *testing.T) {
 	cacheEvents := cacheCtx.EventManager()
 	cacheGasMeter := cacheCtx.GasMeter()
 
-	db.AttachTracerManager(manager)
+	tracedCtx := vmglobal.WithCollector(vmtracer.WithManager(ctx, manager), 7, collector).
+		WithValue(factoryValueKey, factoryValue)
+	db.AttachTracerContext(tracedCtx)
 
 	actualManager, ok := vmtracer.FromContext(db.GetContext())
 	require.True(t, ok)
 	require.Same(t, manager, actualManager)
 	require.Same(t, baseValue, db.GetContext().Value(baseValueKey))
+	require.Same(t, factoryValue, db.GetContext().Value(factoryValueKey))
 	require.Same(t, baseStore, db.GetContext().MultiStore())
 	require.Same(t, baseEvents, db.GetContext().EventManager())
 	require.Same(t, baseGasMeter, db.GetContext().GasMeter())
+	observations, err := vmglobal.GetTxTrace(db.GetContext(), 7)
+	require.NoError(t, err)
+	require.Len(t, observations, 1)
 
 	cacheCtx, err = db.GetCacheContext()
 	require.NoError(t, err)
@@ -54,18 +68,24 @@ func TestAttachTracerManager(t *testing.T) {
 	require.True(t, ok)
 	require.Same(t, manager, actualManager)
 	require.Same(t, baseValue, cacheCtx.Value(baseValueKey))
+	require.Same(t, factoryValue, cacheCtx.Value(factoryValueKey))
 	require.Same(t, cacheStore, cacheCtx.MultiStore())
 	require.Same(t, cacheEvents, cacheCtx.EventManager())
 	require.Same(t, cacheGasMeter, cacheCtx.GasMeter())
+	observations, err = vmglobal.GetTxTrace(cacheCtx, 7)
+	require.NoError(t, err)
+	require.Len(t, observations, 1)
 
-	db.AttachTracerManager(nil)
+	db.AttachTracerContext(vmtracer.WithoutManager(ctx))
 	_, ok = vmtracer.FromContext(db.GetContext())
 	require.False(t, ok)
 	require.Same(t, baseValue, db.GetContext().Value(baseValueKey))
+	require.Nil(t, db.GetContext().Value(factoryValueKey))
 	cacheCtx, err = db.GetCacheContext()
 	require.NoError(t, err)
 	_, ok = vmtracer.FromContext(cacheCtx)
 	require.False(t, ok)
+	require.Nil(t, cacheCtx.Value(factoryValueKey))
 	require.Same(t, cacheStore, cacheCtx.MultiStore())
 }
 
@@ -76,7 +96,7 @@ func TestStateDBObservationsPreserveRevertedFacts(t *testing.T) {
 	collector := vmglobal.NewCollector()
 	manager.InstallApplication(collector)
 	manager.SetCodeReader(db.GetCode)
-	db.AttachTracerManager(manager)
+	db.AttachTracerContext(vmtracer.WithManager(ctx, manager))
 	manager.Hooks().OnEnter(0, byte(vm.CALL), address, address2, nil, 100, nil)
 	snapshot := db.Snapshot()
 	db.AddBalance(address, uint256.NewInt(10), tracing.BalanceChangeTransfer)

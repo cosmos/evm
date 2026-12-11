@@ -29,7 +29,7 @@ func (k Keeper) prepareCallEVMTracing(
 	}
 
 	if manager, ok := vmtracer.FromContext(ctx); ok && manager.HasActiveCall() {
-		stateDB.AttachTracerManager(manager)
+		stateDB.AttachTracerContext(ctx)
 		return ctx, manager.NestedHooks(), nil
 	}
 
@@ -37,7 +37,6 @@ func (k Keeper) prepareCallEVMTracing(
 	if err != nil {
 		return ctx, nil, err
 	}
-	manager, _ := vmtracer.FromContext(ctx)
-	stateDB.AttachTracerManager(manager)
+	stateDB.AttachTracerContext(ctx)
 	return ctx, hooks, nil
 }

@@ -13,6 +13,7 @@ import (
 	vmkeeper "github.com/cosmos/evm/x/vm/keeper"
 	"github.com/cosmos/evm/x/vm/statedb"
 	vmtracer "github.com/cosmos/evm/x/vm/tracer"
+	"github.com/cosmos/evm/x/vm/tracer/application"
 	evmtypes "github.com/cosmos/evm/x/vm/types"
 
 	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
@@ -213,4 +214,70 @@ func (s *KeeperTestSuite) TestCallEVMViewWithDataStartsIndependentApplicationTra
 	s.Require().Contains(entered[0], precompileAddress)
 	s.Require().NotContains(entered[0], target)
 	s.Require().Contains(entered[1], target)
+}
+
+type traceReaderPrecompile struct {
+	precompilecommon.Precompile
+	observations []vmtracer.Observation
+}
+
+func (p *traceReaderPrecompile) Name() string { return "trace-reader-test" }
+
+func (p *traceReaderPrecompile) RequiredGas(_ []byte) uint64 { return 0 }
+
+func (p *traceReaderPrecompile) Run(evm *gethvm.EVM, contract *gethvm.Contract, _ bool) ([]byte, error) {
+	return p.RunNativeAction(evm, contract, func(ctx sdk.Context) ([]byte, error) {
+		observations, err := application.GetTxTrace(ctx, 0)
+		if err != nil {
+			return nil, err
+		}
+		p.observations = observations
+		return nil, nil
+	})
+}
+
+func (s *KeeperTestSuite) TestCallEVMPrecompileReadsCurrentTxTrace() {
+	s.SetupTest()
+
+	ctx := s.Network.GetContext()
+	evmKeeper := s.Network.App.GetEVMKeeper()
+	evmKeeper.SetApplicationTracerFactories(application.TxTraceFactory)
+
+	precompileAddress := common.HexToAddress("0x0000000000000000000000000000fffc")
+	precompile := &traceReaderPrecompile{
+		Precompile: precompilecommon.Precompile{
+			KvGasConfig:          ctx.KVGasConfig(),
+			TransientKVGasConfig: ctx.TransientKVGasConfig(),
+			ContractAddress:      precompileAddress,
+		},
+	}
+	evmKeeper.RegisterStaticPrecompile(precompileAddress, precompile)
+	params := evmKeeper.GetParams(ctx)
+	params.ActiveStaticPrecompiles = append(params.ActiveStaticPrecompiles, precompileAddress.String())
+	s.Require().NoError(evmKeeper.SetParams(ctx, params))
+
+	// Top-level CallEVMWithData with pre-existing StateDB cache context.
+	callCtx := ctx.WithGasMeter(storetypes.NewGasMeter(1_000_000))
+	stateDB := statedb.New(callCtx, evmKeeper, statedb.NewEmptyTxConfig())
+	_, err := stateDB.GetCacheContext()
+	s.Require().NoError(err)
+
+	res, err := evmKeeper.CallEVMWithData(callCtx, stateDB, s.Keyring.GetAddr(0), &precompileAddress, nil, true, false, big.NewInt(100_000))
+	s.Require().NoError(err)
+	s.Require().False(res.Failed())
+	s.Require().NotEmpty(precompile.observations)
+	s.Require().Equal(precompileAddress, precompile.observations[0].Target)
+
+	// CallEVMViewWithData must see its own collector rather than an inherited parent trace.
+	precompile.observations = nil
+	parentCollector := application.NewCollector()
+	parentCollector.SetCodeReader(func(common.Address) []byte { return nil })
+	parentCollector.Hooks().OnEnter(0, 0, s.Keyring.GetAddr(0), s.Keyring.GetAddr(1), nil, 0, nil)
+	viewCtx := application.WithCollector(ctx.WithGasMeter(storetypes.NewGasMeter(1_000_000)), 0, parentCollector)
+
+	res, err = evmKeeper.CallEVMViewWithData(viewCtx, s.Keyring.GetAddr(0), &precompileAddress, nil, big.NewInt(100_000))
+	s.Require().NoError(err)
+	s.Require().False(res.Failed())
+	s.Require().NotEmpty(precompile.observations)
+	s.Require().Equal(precompileAddress, precompile.observations[0].Target)
 }

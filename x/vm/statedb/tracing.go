@@ -6,27 +6,17 @@ import (
 	"github.com/holiman/uint256"
 
 	vmtracer "github.com/cosmos/evm/x/vm/tracer"
+
+	sdk "github.com/cosmos/cosmos-sdk/types"
 )
 
-// AttachTracerManager makes manager available to precompiles without replacing
-// other execution-scoped values in the StateDB contexts. If the cache context
-// has already been created, it is updated as well. A nil manager clears any
-// manager left by a previous execution.
-func (s *StateDB) AttachTracerManager(manager *vmtracer.Manager) {
-	if manager == nil {
-		if _, ok := vmtracer.FromContext(s.ctx); ok {
-			s.ctx = vmtracer.WithoutManager(s.ctx)
-		}
-		if s.writeCache != nil {
-			if _, ok := vmtracer.FromContext(s.cacheCtx); ok {
-				s.cacheCtx = vmtracer.WithoutManager(s.cacheCtx)
-			}
-		}
-		return
-	}
-	s.ctx = vmtracer.WithManager(s.ctx, manager)
+// AttachTracerContext carries execution-scoped context values into the StateDB
+// and any existing cache context, preserving each SDK context's stores, events,
+// and gas meters.
+func (s *StateDB) AttachTracerContext(ctx sdk.Context) {
+	s.ctx = s.ctx.WithContext(ctx.Context())
 	if s.writeCache != nil {
-		s.cacheCtx = vmtracer.WithManager(s.cacheCtx, manager)
+		s.cacheCtx = s.cacheCtx.WithContext(ctx.Context())
 	}
 }
 

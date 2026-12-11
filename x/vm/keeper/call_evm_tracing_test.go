@@ -11,6 +11,7 @@ import (
 
 	"github.com/cosmos/evm/x/vm/statedb"
 	vmtracer "github.com/cosmos/evm/x/vm/tracer"
+	"github.com/cosmos/evm/x/vm/tracer/application"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 )
@@ -146,4 +147,36 @@ func TestPrepareCallEVMTracingUsesActiveContextManagerOverInactiveStateDBManager
 	stateDBManager, ok := vmtracer.FromContext(stateDB.GetContext())
 	require.True(t, ok)
 	require.Same(t, activeManager, stateDBManager)
+}
+
+func TestPrepareCallEVMTracingPropagatesFactoryContextToStateDB(t *testing.T) {
+	k := Keeper{}
+	k.SetApplicationTracerFactories(application.TxTraceFactory)
+
+	noCode := func(common.Address) []byte { return nil }
+	parentCollector := application.NewCollector()
+	parentCollector.SetCodeReader(noCode)
+	parentCollector.Hooks().OnEnter(0, 0, common.Address{1}, common.Address{2}, nil, 0, nil)
+	ctx := application.WithCollector(
+		sdk.Context{}.WithContext(context.Background()).WithEventManager(sdk.NewEventManager()),
+		0,
+		parentCollector,
+	)
+	stateDB := statedb.New(ctx, nil, statedb.NewEmptyTxConfig())
+
+	actualCtx, hooks, err := k.prepareCallEVMTracing(ctx, stateDB, core.Message{}, statedb.NewEmptyTxConfig(), false)
+	require.NoError(t, err)
+	require.NotNil(t, hooks)
+
+	manager, ok := vmtracer.FromContext(actualCtx)
+	require.True(t, ok)
+	manager.SetCodeReader(noCode)
+
+	target := common.Address{3}
+	hooks.OnEnter(0, 0, common.Address{4}, target, nil, 0, nil)
+
+	observations, err := application.GetTxTrace(stateDB.GetContext(), 0)
+	require.NoError(t, err)
+	require.Len(t, observations, 1)
+	require.Equal(t, target, observations[0].Target)
 }
