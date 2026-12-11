@@ -16,7 +16,7 @@ import (
 
 func rawManager(t *testing.T, budget uint64) (*vmtracer.Manager, *txTraceCollector) {
 	t.Helper()
-	collector, err := NewCollectorWithBudget(budget)
+	collector, err := NewCollectorWithBudgets(budget, DefaultObservationByteBudget)
 	require.NoError(t, err)
 	c := collector.(*txTraceCollector)
 	m := vmtracer.New(nil)
@@ -126,7 +126,6 @@ func TestObservationCodeAddress(t *testing.T) {
 		require.Equal(t, sender, e.ExecutionAddress)
 		require.Equal(t, impl, e.CodeAddress)
 		require.True(t, e.CodeAddressKnown)
-		require.Nil(t, e.UserOperation)
 	}
 	m.Hooks().OnExit(1, nil, 0, nil, false)
 	m.Hooks().OnExit(0, nil, 0, nil, false)

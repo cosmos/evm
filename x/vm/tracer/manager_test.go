@@ -31,7 +31,7 @@ func newTestTracer(hooks *tracing.Hooks) *testTracer {
 	return &testTracer{hooks: hooks}
 }
 
-func TestManagerDispatchesScopesAndUninstalls(t *testing.T) {
+func TestManagerDispatchesInOrder(t *testing.T) {
 	var calls []string
 	base := &tracing.Hooks{
 		OnEnter: func(_ int, _ byte, _, _ common.Address, _ []byte, _ uint64, _ *big.Int) {
@@ -41,12 +41,12 @@ func TestManagerDispatchesScopesAndUninstalls(t *testing.T) {
 	manager := New(base)
 	dispatcher := manager.Hooks()
 
-	uninstallGlobal := manager.InstallApplication(newTestTracer(&tracing.Hooks{
+	manager.InstallApplication(newTestTracer(&tracing.Hooks{
 		OnEnter: func(_ int, _ byte, _, _ common.Address, _ []byte, _ uint64, _ *big.Int) {
 			calls = append(calls, "application-1")
 		},
 	}))
-	uninstallSecond := manager.InstallApplication(newTestTracer(&tracing.Hooks{
+	manager.InstallApplication(newTestTracer(&tracing.Hooks{
 		OnEnter: func(_ int, _ byte, _, _ common.Address, _ []byte, _ uint64, _ *big.Int) {
 			calls = append(calls, "application")
 		},
@@ -55,17 +55,6 @@ func TestManagerDispatchesScopesAndUninstalls(t *testing.T) {
 	require.Same(t, dispatcher, manager.Hooks())
 	dispatcher.OnEnter(0, 0, common.Address{}, common.Address{}, nil, 0, nil)
 	require.Equal(t, []string{"base", "application-1", "application"}, calls)
-
-	calls = nil
-	uninstallSecond()
-	uninstallSecond()
-	dispatcher.OnEnter(0, 0, common.Address{}, common.Address{}, nil, 0, nil)
-	require.Equal(t, []string{"base", "application-1"}, calls)
-
-	calls = nil
-	uninstallGlobal()
-	dispatcher.OnEnter(0, 0, common.Address{}, common.Address{}, nil, 0, nil)
-	require.Equal(t, []string{"base"}, calls)
 }
 
 func TestManagerUpdatesOnlySubscribedCallbacks(t *testing.T) {
@@ -77,7 +66,7 @@ func TestManagerUpdatesOnlySubscribedCallbacks(t *testing.T) {
 	require.Nil(t, dispatcher.OnOpcode)
 
 	opcodes := 0
-	uninstall := manager.InstallApplication(newTestTracer(&tracing.Hooks{
+	manager.InstallApplication(newTestTracer(&tracing.Hooks{
 		OnOpcode: func(_ uint64, _ byte, _, _ uint64, _ tracing.OpContext, _ []byte, _ int, _ error) {
 			opcodes++
 		},
@@ -86,10 +75,6 @@ func TestManagerUpdatesOnlySubscribedCallbacks(t *testing.T) {
 	require.NotNil(t, dispatcher.OnOpcode)
 	dispatcher.OnOpcode(0, 0, 0, 0, nil, nil, 0, nil)
 	require.Equal(t, 1, opcodes)
-
-	uninstall()
-	require.Same(t, dispatcher, manager.Hooks())
-	require.Nil(t, dispatcher.OnOpcode)
 }
 
 func TestManagerNestedHooksOmitTransactionBoundary(t *testing.T) {
@@ -112,7 +97,7 @@ func TestManagerNestedHooksOmitTransactionBoundary(t *testing.T) {
 	require.Nil(t, nested.OnTxEnd)
 	require.NotNil(t, nested.OnEnter)
 
-	_ = manager.InstallApplication(newTestTracer(&tracing.Hooks{
+	manager.InstallApplication(newTestTracer(&tracing.Hooks{
 		OnEnter: func(_ int, _ byte, _, _ common.Address, _ []byte, _ uint64, _ *big.Int) {
 			enters++
 		},
@@ -193,17 +178,16 @@ func TestManagerRestoresDepthAfterReentrantCall(t *testing.T) {
 				dispatcher.OnEnter(0, 0, common.Address{}, common.Address{}, nil, 0, nil)
 			}
 
-			// A precompile reenters its VM at the same reported depth. Installing
-			// and removing a application rebuilds the dispatcher while this call is open.
+			// A precompile reenters its VM at the same reported depth. Installing an
+			// application rebuilds the dispatcher while this call is open.
 			dispatcher.OnEnter(rawDepth, 0, common.Address{}, common.Address{}, nil, 0, nil)
-			uninstall := manager.InstallApplication(newTestTracer(&tracing.Hooks{
+			manager.InstallApplication(newTestTracer(&tracing.Hooks{
 				OnOpcode: func(_ uint64, _ byte, _, _ uint64, _ tracing.OpContext, _ []byte, depth int, _ error) {
 					applicationOpcodes = append(applicationOpcodes, depth)
 				},
 			}))
 			dispatcher.OnOpcode(0, 0, 0, 0, nil, nil, rawDepth+1, nil)
 			dispatcher.OnFault(0, 0, 0, 0, nil, rawDepth+1, gethvm.ErrInvalidJump)
-			uninstall()
 			dispatcher.OnExit(rawDepth, nil, 0, gethvm.ErrInvalidJump, true)
 			require.True(t, manager.HasActiveCall())
 			dispatcher.OnOpcode(0, 0, 0, 0, nil, nil, rawDepth+1, nil)
@@ -221,7 +205,7 @@ func TestManagerRestoresDepthAfterReentrantCall(t *testing.T) {
 			require.False(t, manager.HasActiveCall())
 			require.Equal(t, []int{logicalDepth + 2, logicalDepth + 1, logicalDepth + 2}, opcodes)
 			require.Equal(t, []int{logicalDepth + 2}, faults)
-			require.Equal(t, []int{logicalDepth + 2}, applicationOpcodes)
+			require.Equal(t, []int{logicalDepth + 2, logicalDepth + 1, logicalDepth + 2}, applicationOpcodes)
 			if tc.nestedVM {
 				require.Equal(t, []int{0, 1, 2, 3, 3}, enters)
 				require.Equal(t, []int{3, 3, 2, 1, 0}, exits)
@@ -332,26 +316,28 @@ func TestManagerPreservesEveryHookField(t *testing.T) {
 func TestManagerUsesDispatchSnapshot(t *testing.T) {
 	manager := New(nil)
 	var calls []string
-	var uninstallSecond func()
+	installed := false
 
 	manager.InstallApplication(newTestTracer(&tracing.Hooks{
 		OnExit: func(_ int, _ []byte, _ uint64, _ error, _ bool) {
 			calls = append(calls, "first")
-			uninstallSecond()
-		},
-	}))
-	uninstallSecond = manager.InstallApplication(newTestTracer(&tracing.Hooks{
-		OnExit: func(_ int, _ []byte, _ uint64, _ error, _ bool) {
-			calls = append(calls, "second")
+			if !installed {
+				installed = true
+				manager.InstallApplication(newTestTracer(&tracing.Hooks{
+					OnExit: func(_ int, _ []byte, _ uint64, _ error, _ bool) {
+						calls = append(calls, "second")
+					},
+				}))
+			}
 		},
 	}))
 
 	manager.Hooks().OnExit(0, nil, 0, nil, false)
-	require.Equal(t, []string{"first", "second"}, calls)
+	require.Equal(t, []string{"first"}, calls)
 
 	calls = nil
 	manager.Hooks().OnExit(0, nil, 0, nil, false)
-	require.Equal(t, []string{"first"}, calls)
+	require.Equal(t, []string{"first", "second"}, calls)
 }
 
 func TestManagerContextRoundTrip(t *testing.T) {

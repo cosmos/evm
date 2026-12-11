@@ -4,9 +4,26 @@ import (
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/tracing"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
+
+	sdk "github.com/cosmos/cosmos-sdk/types"
 )
+
+// ExecutionInfo identifies one top-level EVM execution.
+type ExecutionInfo struct {
+	Message core.Message
+	TxHash  common.Hash
+	TxIndex uint64
+	Commit  bool
+}
+
+// ApplicationTracerFactory creates a tracer for one EVM execution. Applications can also
+// return a derived context to expose per-execution tracer state to their post-tx
+// hooks. A new tracer is created for every execution. An error aborts execution
+// before EVM processing begins.
+type ApplicationTracerFactory func(ctx sdk.Context, execution ExecutionInfo) (sdk.Context, Tracer, error)
 
 // Tracer is the common contract for application tracers managed during
 // one EVM execution. Concrete implementations own their collection policy and
@@ -26,17 +43,6 @@ const (
 	Log            ObservationKind = "log"
 	BalanceChange  ObservationKind = "balance_change"
 )
-
-// UserOperationEvidence must be supplied at an authenticated execution boundary
-// by an EntryPoint adapter. The generic EVM never infers it from calldata or
-// sender equality. Phase distinguishes validation from account execution.
-type UserOperationEvidence struct {
-	EntryPoint  common.Address
-	BundleIndex uint64
-	Sender      common.Address
-	Hash        common.Hash
-	Phase       string
-}
 
 // Observation is an immutable snapshot delivered in execution order. IDs are
 // execution-local and shared by every observer. CallID identifies
@@ -67,7 +73,6 @@ type Observation struct {
 	PreviousBalance  *big.Int
 	CurrentBalance   *big.Int
 	BalanceReason    tracing.BalanceChangeReason
-	UserOperation    *UserOperationEvidence
 	From             common.Address
 	To               common.Address
 	Amount           *big.Int

@@ -8,7 +8,29 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/tracing"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
+
+	sdk "github.com/cosmos/cosmos-sdk/types"
 )
+
+type managerContextKey struct{}
+
+// WithManager stores manager in an SDK context so nested native EVM calls
+// share the enclosing execution's tracing lifecycle.
+func WithManager(ctx sdk.Context, manager *Manager) sdk.Context {
+	return ctx.WithValue(managerContextKey{}, manager)
+}
+
+// WithoutManager returns a context that does not inherit the tracing manager
+// associated with its parent execution.
+func WithoutManager(ctx sdk.Context) sdk.Context {
+	return ctx.WithValue(managerContextKey{}, (*Manager)(nil))
+}
+
+// FromContext returns the tracing manager associated with an EVM execution.
+func FromContext(ctx sdk.Context) (*Manager, bool) {
+	manager, ok := ctx.Value(managerContextKey{}).(*Manager)
+	return manager, ok && manager != nil
+}
 
 // Manager dispatches EVM tracing events to a base tracer and application tracers.
 // A Manager belongs to one execution and is not safe for concurrent use.
@@ -23,13 +45,7 @@ type Manager struct {
 	journal        Journal
 	observationErr error
 
-	nextID       uint64
-	applications []installedHooks
-}
-
-type installedHooks struct {
-	id    uint64
-	hooks tracing.Hooks
+	applications []tracing.Hooks
 }
 
 // New creates a tracing manager. base is invoked before application
@@ -74,15 +90,16 @@ func (m *Manager) HasActiveCall() bool {
 	return m != nil && len(m.callDepths) > 0
 }
 
-func (m *Manager) install(tracer Tracer) func() {
+// InstallApplication installs a tracer that observes the whole EVM execution.
+func (m *Manager) InstallApplication(tracer Tracer) {
 	if m == nil || tracer == nil {
-		return func() {}
+		return
 	}
 
 	if journal, ok := tracer.(Journal); ok {
 		if m.HasActiveCall() || m.journal != nil || journal.LastObservationID() != 0 {
 			m.LatchError(errors.New("execution journal must be installed once before execution"))
-			return func() {}
+			return
 		}
 		m.journal = journal
 		journal.LatchError(m.observationErr)
@@ -91,42 +108,11 @@ func (m *Manager) install(tracer Tracer) func() {
 
 	hooks := tracer.Hooks()
 	if hooks == nil {
-		return func() {}
-	}
-
-	m.nextID++
-	entry := installedHooks{
-		id:    m.nextID,
-		hooks: *hooks,
-	}
-	m.applications = append(m.applications, entry)
-	m.rebuild()
-
-	closed := false
-	return func() {
-		if closed {
-			return
-		}
-		closed = true
-		m.remove(entry.id)
-		if _, ok := tracer.(Journal); ok {
-			m.journal = nil
-		}
-	}
-}
-
-func (m *Manager) remove(id uint64) {
-	entries := &m.applications
-
-	for i := range *entries {
-		if (*entries)[i].id != id {
-			continue
-		}
-		copy((*entries)[i:], (*entries)[i+1:])
-		*entries = (*entries)[:len(*entries)-1]
-		m.rebuild()
 		return
 	}
+
+	m.applications = append(m.applications, *hooks)
+	m.rebuild()
 }
 
 func (m *Manager) rebuild() {
@@ -136,15 +122,13 @@ func (m *Manager) rebuild() {
 	case m.base != nil && len(m.applications) == 0:
 		base = *m.base
 	case m.base == nil && len(m.applications) == 1:
-		base = m.applications[0].hooks
+		base = m.applications[0]
 	default:
 		ordered := make([]tracing.Hooks, 0, 1+len(m.applications))
 		if m.base != nil {
 			ordered = append(ordered, *m.base)
 		}
-		for _, entry := range m.applications {
-			ordered = append(ordered, entry.hooks)
-		}
+		ordered = append(ordered, m.applications...)
 		base = compose(ordered)
 	}
 

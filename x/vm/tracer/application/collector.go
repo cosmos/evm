@@ -70,13 +70,8 @@ var (
 
 // NewCollector creates the default transaction-trace collector.
 func NewCollector() Collector {
-	c, _ := NewCollectorWithBudget(DefaultObservationBudget)
+	c, _ := NewCollectorWithBudgets(DefaultObservationBudget, DefaultObservationByteBudget)
 	return c
-}
-
-// NewCollectorWithBudget limits observation count and uses the default byte budget.
-func NewCollectorWithBudget(budget uint64) (Collector, error) {
-	return NewCollectorWithBudgets(budget, DefaultObservationByteBudget)
 }
 
 // NewCollectorWithBudgets limits observation count and cumulative payload bytes.
@@ -517,10 +512,6 @@ func cloneObservation(e vmtracer.Observation) vmtracer.Observation {
 	}
 	if e.Amount != nil {
 		e.Amount = new(big.Int).Set(e.Amount)
-	}
-	if e.UserOperation != nil {
-		u := *e.UserOperation
-		e.UserOperation = &u
 	}
 	if e.Log != nil {
 		l := *e.Log
