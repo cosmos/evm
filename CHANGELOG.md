@@ -36,6 +36,7 @@
 - [\#1220](https://github.com/cosmos/evm/pull/1220) Use latest block for setting txn defaults in rpc call.
 - [\#1232](https://github.com/cosmos/evm/pull/1232) Validate ICS-20 acknowledgement encoding in the erc20 IBC v2 middleware.
 - [\#1243](https://github.com/cosmos/evm/pull/1243) Deploy contracts from an EOA rather than a module account in the test helpers. It is also now required: contract creation bumps the sender's nonce, `SetAccount` persists nonce and balance together, and the EVM commit path may not write a module account's balance.
+- [\#1405](https://github.com/cosmos/evm/pull/1405) Skip second sender recovery per EVM transaction in `ApplyTransaction`, passing the already recovered `msg.From` to `PostTxProcessing` hooks.
 
 ### FEATURES
 
