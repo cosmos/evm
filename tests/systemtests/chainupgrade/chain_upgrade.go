@@ -34,22 +34,24 @@ const (
 )
 
 // RunChainUpgradeFromV06 upgrades a chain started on the v0.6.0 binary to the
-// current binary in one step.
+// current binary in one step. CometBFT v0.38 has no app mempool, so the v0.6.0
+// chain starts on the flood mempool.
 func RunChainUpgradeFromV06(t *testing.T, base *suite.BaseTestSuite) {
 	t.Helper()
-	runChainUpgrade(t, base, "v0.6")
+	runChainUpgrade(t, base, "v0.6", "flood")
 }
 
 // RunChainUpgradeFromV07 upgrades a chain started on the v0.7.5 binary to the
-// current binary.
+// current binary. v0.7.5 refuses to start with the EVM mempool unless
+// config.toml sets the app mempool.
 func RunChainUpgradeFromV07(t *testing.T, base *suite.BaseTestSuite) {
 	t.Helper()
-	runChainUpgrade(t, base, "v0.7")
+	runChainUpgrade(t, base, "v0.7", "app")
 }
 
 // runChainUpgrade exercises an on-chain software upgrade using the injected
 // shared suite. The legacy binary is read from binaries/<legacyBinaryDir>/evmd.
-func runChainUpgrade(t *testing.T, base *suite.BaseTestSuite, legacyBinaryDir string) {
+func runChainUpgrade(t *testing.T, base *suite.BaseTestSuite, legacyBinaryDir, legacyMempoolType string) {
 	t.Helper()
 
 	base.SetupTest(t)
@@ -68,6 +70,7 @@ func runChainUpgrade(t *testing.T, base *suite.BaseTestSuite, legacyBinaryDir st
 	systest.Sut.SetExecBinary(legacyBinary)
 	systest.Sut.SetTestnetInitializer(systest.InitializerWithBinary(legacyBinary, systest.Sut))
 	systest.Sut.SetupChain()
+	base.ModifyCometMempool(t, legacyMempoolType)
 
 	votingPeriod := 5 * time.Second // enough time to vote
 	sut.ModifyGenesisJSON(t, systest.SetGovVotingPeriod(t, votingPeriod))
