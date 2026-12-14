@@ -417,6 +417,11 @@ func (s *IntegrationTestSuite) TestPrepareProposalExcludesTimeoutTxExpiredAfterI
 			for range tc.emptyBlocks {
 				s.Require().NoError(s.network.NextBlock())
 			}
+			// A commit only schedules the recheck, so after any empty blocks
+			// wait for it to settle the pool before adding the valid tx.
+			s.Require().Eventually(func() bool {
+				return s.network.App.GetMempool().CountTx() == tc.pooledAtProposal
+			}, 5*time.Second, 10*time.Millisecond, "pool did not settle to %d txs", tc.pooledAtProposal)
 
 			validTx := s.createCosmosSendTx(s.keyring.GetKey(1), big.NewInt(1000000000))
 			s.Require().NoError(s.insertTx(validTx))
