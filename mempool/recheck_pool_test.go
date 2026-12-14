@@ -34,6 +34,7 @@ import (
 	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
 	"github.com/cosmos/cosmos-sdk/testutil"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 	sdkmempool "github.com/cosmos/cosmos-sdk/types/mempool"
 	signingtypes "github.com/cosmos/cosmos-sdk/types/tx/signing"
 	authsigning "github.com/cosmos/cosmos-sdk/x/auth/signing"
@@ -516,6 +517,7 @@ func TestMempool_Recheck(t *testing.T) {
 		name           string
 		insertTxs      []accountTx
 		failTxs        []accountTx
+		failErrs       map[accountTx]error // error returned for a failing tx, default a generic ante error
 		expectedRemain []accountTx
 	}{
 		{
@@ -612,6 +614,62 @@ func TestMempool_Recheck(t *testing.T) {
 			},
 		},
 		{
+			name: "committed timeout tx - keeps the signer's later txs",
+			insertTxs: []accountTx{
+				{account: 0, nonce: 0},
+				{account: 0, nonce: 1},
+				{account: 0, nonce: 2},
+			},
+			failTxs: []accountTx{
+				{account: 0, nonce: 0},
+			},
+			failErrs: map[accountTx]error{
+				{account: 0, nonce: 0}: sdkerrors.ErrTxTimeoutHeight,
+			},
+			expectedRemain: []accountTx{
+				{account: 0, nonce: 1},
+				{account: 0, nonce: 2},
+			},
+		},
+		{
+			name: "committed timestamp timeout tx - keeps the signer's later txs",
+			insertTxs: []accountTx{
+				{account: 0, nonce: 0},
+				{account: 0, nonce: 1},
+			},
+			failTxs: []accountTx{
+				{account: 0, nonce: 0},
+			},
+			failErrs: map[accountTx]error{
+				{account: 0, nonce: 0}: sdkerrors.ErrTxTimeout,
+			},
+			expectedRemain: []accountTx{
+				{account: 0, nonce: 1},
+			},
+		},
+		{
+			name: "expired timeout tx never committed - later txs fail their own recheck",
+			insertTxs: []accountTx{
+				{account: 0, nonce: 0},
+				{account: 0, nonce: 1},
+				{account: 0, nonce: 2},
+				{account: 1, nonce: 0},
+			},
+			failTxs: []accountTx{
+				{account: 0, nonce: 0},
+				{account: 0, nonce: 1},
+				{account: 0, nonce: 2},
+			},
+			failErrs: map[accountTx]error{
+				{account: 0, nonce: 0}: sdkerrors.ErrTxTimeoutHeight,
+				{account: 0, nonce: 1}: sdkerrors.ErrWrongSequence,
+				{account: 0, nonce: 2}: sdkerrors.ErrWrongSequence,
+			},
+			expectedRemain: []accountTx{
+				{account: 1, nonce: 0},
+			},
+		},
+		{
 			name: "all txs fail",
 			insertTxs: []accountTx{
 				{account: 0, nonce: 0},
@@ -643,10 +701,14 @@ func TestMempool_Recheck(t *testing.T) {
 
 			require.Equal(t, len(tc.insertTxs), mp.CountTx(), "should have all txs inserted")
 
-			failSet := make(map[string]bool)
+			failSet := make(map[string]error)
 			for _, fail := range tc.failTxs {
 				signerAddr := getSignerAddr(fail.account)
-				failSet[fmt.Sprintf("%x-%d", signerAddr, fail.nonce)] = true
+				failErr := tc.failErrs[fail]
+				if failErr == nil {
+					failErr = errors.New("ante check failed")
+				}
+				failSet[fmt.Sprintf("%x-%d", signerAddr, fail.nonce)] = failErr
 			}
 
 			cosmosRechecker.SetCosmosRecheck(func(ctx sdk.Context, tx sdk.Tx) (sdk.Context, error) {
@@ -655,8 +717,8 @@ func TestMempool_Recheck(t *testing.T) {
 					sigs, _ := sigTx.GetSignaturesV2()
 					if len(signers) > 0 && len(sigs) > 0 {
 						key := fmt.Sprintf("%x-%d", signers[0], sigs[0].Sequence)
-						if failSet[key] {
-							return sdk.Context{}, errors.New("ante check failed")
+						if failErr, ok := failSet[key]; ok {
+							return sdk.Context{}, failErr
 						}
 					}
 				}
