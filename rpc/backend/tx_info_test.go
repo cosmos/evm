@@ -3,6 +3,8 @@ package backend
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"math/big"
 	"path/filepath"
 	"testing"
@@ -13,6 +15,8 @@ import (
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
 	protov2 "google.golang.org/protobuf/proto"
 
 	abcitypes "github.com/cometbft/cometbft/abci/types"
@@ -27,13 +31,17 @@ import (
 	servertypes "github.com/cosmos/evm/server/types"
 	"github.com/cosmos/evm/testutil/constants"
 	utiltx "github.com/cosmos/evm/testutil/tx"
+	feemarkettypes "github.com/cosmos/evm/x/feemarket/types"
 	evmtypes "github.com/cosmos/evm/x/vm/types"
+
+	sdkmath "cosmossdk.io/math"
 
 	"github.com/cosmos/cosmos-sdk/client"
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	"github.com/cosmos/cosmos-sdk/crypto/keyring"
 	"github.com/cosmos/cosmos-sdk/server"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	grpctypes "github.com/cosmos/cosmos-sdk/types/grpc"
 )
 
 func setupMockBackend(t *testing.T) *Backend {
@@ -651,4 +659,368 @@ func TestGetTransactionReceiptUnknownTx(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, receipt)
 	require.Less(t, time.Since(start), time.Second)
+}
+
+// TestReceiptsFromCometBlockUnindexed: the tx index runs behind commit, so a
+// committed block's txs may not be indexed yet. ReceiptsFromCometBlock then
+// takes each tx's entry from the block's own results, as the indexer would
+// store it; a tx that is neither indexed nor in the block is still an error.
+func TestReceiptsFromCometBlockUnindexed(t *testing.T) {
+	backend := setupMockBackend(t) // empty KV indexer: every lookup misses
+	msgs, resBlock, blockRes := buildUnindexedBlock(t, backend, 300)
+
+	mockEVMQueryClient := backend.QueryClient.QueryClient.(*mocks.EVMQueryClient)
+	mockEVMQueryClient.On("BaseFee", mock.Anything, mock.Anything).Return(&evmtypes.QueryBaseFeeResponse{}, nil)
+
+	_, err := backend.GetTxByEthHash(rpctypes.NewContextWithHeight(1), msgs[0].Hash())
+	require.Error(t, err, "the index must not hold the block's txs")
+
+	receipts, err := backend.ReceiptsFromCometBlock(rpctypes.NewContextWithHeight(1), resBlock, blockRes, msgs)
+	require.NoError(t, err)
+	require.Len(t, receipts, 2)
+	for i, r := range receipts {
+		require.Equal(t, msgs[i].Hash(), r.TxHash)
+		require.Equal(t, uint(i), r.TransactionIndex)
+		require.Equal(t, uint64(21000), r.GasUsed)
+		require.Equal(t, uint64(21000*(i+1)), r.CumulativeGasUsed)
+		require.Equal(t, ethtypes.ReceiptStatusSuccessful, r.Status)
+	}
+
+	stray := buildMsgEthereumTxWithNonce(t, 2)
+	_, err = backend.ReceiptsFromCometBlock(rpctypes.NewContextWithHeight(1), resBlock, blockRes, []*evmtypes.MsgEthereumTx{stray})
+	require.ErrorContains(t, err, "tx not found")
+}
+
+// buildUnindexedBlock returns a block at height of two encoded Ethereum txs
+// and its results, with the events the indexer reads; tx i emits one log
+// from unindexedLogAddr with topic i.
+func buildUnindexedBlock(t *testing.T, backend *Backend, height int64) ([]*evmtypes.MsgEthereumTx, *tmrpctypes.ResultBlock, *tmrpctypes.ResultBlockResults) {
+	t.Helper()
+	encodingConfig := encoding.MakeConfig(constants.ExampleChainID.EVMChainID)
+	evmtypes.RegisterInterfaces(encodingConfig.InterfaceRegistry) // the block's txs are decoded
+	backend.ClientCtx = backend.ClientCtx.WithTxConfig(encodingConfig.TxConfig)
+
+	msgs := []*evmtypes.MsgEthereumTx{buildMsgEthereumTxWithNonce(t, 0), buildMsgEthereumTxWithNonce(t, 1)}
+	var txs tmtypes.Txs
+	var results []*abcitypes.ExecTxResult
+	for i, msg := range msgs {
+		tx, err := msg.BuildTxWithEvmParams(encodingConfig.TxConfig.NewTxBuilder(), evmtypes.Params{
+			EvmDenom:             evmtypes.DefaultEVMExtendedDenom,
+			ExtendedDenomOptions: &evmtypes.ExtendedDenomOptions{ExtendedDenom: evmtypes.DefaultEVMExtendedDenom},
+		})
+		require.NoError(t, err)
+		bz, err := encodingConfig.TxConfig.TxEncoder()(tx)
+		require.NoError(t, err)
+		txs = append(txs, bz)
+
+		data, err := encodingConfig.Codec.Marshal(&sdk.TxMsgData{MsgResponses: []*codectypes.Any{
+			codectypes.UnsafePackAny(&evmtypes.MsgEthereumTxResponse{Hash: msg.Hash().Hex(), Logs: []*evmtypes.Log{{
+				Address: unindexedLogAddr.Hex(),
+				Topics:  []string{common.BigToHash(big.NewInt(int64(i))).Hex()},
+				TxHash:  msg.Hash().Hex(),
+			}}}),
+		}})
+		require.NoError(t, err)
+		results = append(results, &abcitypes.ExecTxResult{
+			Code:    0,
+			Data:    data,
+			GasUsed: 21000,
+			Events: []abcitypes.Event{{Type: evmtypes.EventTypeEthereumTx, Attributes: []abcitypes.EventAttribute{
+				{Key: evmtypes.AttributeKeyEthereumTxHash, Value: msg.Hash().Hex()},
+				{Key: evmtypes.AttributeKeyTxIndex, Value: []string{"0", "1"}[i]},
+				{Key: evmtypes.AttributeKeyTxGasUsed, Value: "21000"},
+			}}},
+		})
+	}
+	resBlock := &tmrpctypes.ResultBlock{
+		BlockID: tmtypes.BlockID{Hash: common.BigToHash(big.NewInt(height)).Bytes()},
+		Block:   &tmtypes.Block{Header: tmtypes.Header{Height: height}, Data: tmtypes.Data{Txs: txs}},
+	}
+	blockRes := &tmrpctypes.ResultBlockResults{Height: height, TxsResults: results}
+	return msgs, resBlock, blockRes
+}
+
+// unindexedLogAddr emits the one log of each tx of buildUnindexedBlock.
+var unindexedLogAddr = common.HexToAddress("0x00000000000000000000000000000000000000aa")
+
+// lastIndexedAt is an empty tx index that reports last as its indexed height.
+type lastIndexedAt struct {
+	MockIndexer
+	last int64
+}
+
+func (l *lastIndexedAt) LastIndexedBlock() (int64, error) { return l.last, nil }
+
+// catchingUpIndex is an empty tx index that finishes indexing height during
+// each lookup: the lookup misses, and the indexed height read after it is
+// already height.
+type catchingUpIndex struct {
+	MockIndexer
+	last, height int64
+}
+
+func (c *catchingUpIndex) LastIndexedBlock() (int64, error) { return c.last, nil }
+
+func (c *catchingUpIndex) GetByTxHash(common.Hash) (*servertypes.TxResult, error) {
+	c.last = c.height
+	return nil, nil
+}
+
+// unindexedChain mocks a chain whose latest height is *latest: height 300
+// holds the two txs of buildUnindexedBlock, every other height is empty.
+// *blockCalls counts the blocks read.
+func unindexedChain(t *testing.T) (backend *Backend, msgs []*evmtypes.MsgEthereumTx, latest, blockCalls *int64) {
+	t.Helper()
+	const height = int64(300)
+	backend = setupMockBackend(t)
+	msgs, resBlock, blockRes := buildUnindexedBlock(t, backend, height)
+	latest, blockCalls = new(int64), new(int64)
+	*latest = height
+
+	// "latest" is read from the gRPC height header
+	mockEVMQueryClient := backend.QueryClient.QueryClient.(*mocks.EVMQueryClient)
+	mockEVMQueryClient.ExpectedCalls = nil
+	mockEVMQueryClient.On("Params", mock.Anything, mock.Anything, mock.Anything).
+		Return(&evmtypes.QueryParamsResponse{Params: evmtypes.DefaultParams()}, nil).
+		Run(func(args mock.Arguments) {
+			for _, opt := range args[2:] {
+				if h, ok := opt.(grpc.HeaderCallOption); ok {
+					*h.HeaderAddr = metadata.Pairs(grpctypes.GRPCBlockHeightHeader, fmt.Sprint(*latest))
+				}
+			}
+		}).Maybe()
+	mockEVMQueryClient.On("BaseFee", mock.Anything, mock.Anything).Return(&evmtypes.QueryBaseFeeResponse{}, nil).Maybe()
+
+	mockClient := backend.ClientCtx.Client.(*mocks.Client)
+	anyHeight := mock.MatchedBy(func(h *int64) bool { return h != nil })
+	mockClient.On("Block", mock.Anything, anyHeight).Return(
+		func(_ context.Context, h *int64) *tmrpctypes.ResultBlock {
+			*blockCalls++
+			if *h == height {
+				return resBlock
+			}
+			return &tmrpctypes.ResultBlock{Block: &tmtypes.Block{Header: tmtypes.Header{Height: *h}}}
+		}, nil).Maybe()
+	mockClient.On("BlockResults", mock.Anything, anyHeight).Return(
+		func(_ context.Context, h *int64) *tmrpctypes.ResultBlockResults {
+			if *h == height {
+				return blockRes
+			}
+			return &tmrpctypes.ResultBlockResults{Height: *h}
+		}, nil).Maybe()
+	return backend, msgs, latest, blockCalls
+}
+
+// TestLookupByHashUnindexed: during the window the block endpoints cover (the
+// tx index behind commit), lookups by hash take the tx's result from the
+// newest blocks' results too, so both agree. Heights the index already holds
+// are not scanned.
+func TestLookupByHashUnindexed(t *testing.T) {
+	backend, msgs, latest, blockCalls := unindexedChain(t)
+	ctx := context.Background()
+	for i, msg := range msgs {
+		res, err := backend.getTxByEthHashOrUnindexed(ctx, msg.Hash())
+		require.NoError(t, err)
+		require.Equal(t, int64(300), res.Height)
+		require.Equal(t, uint32(i), res.TxIndex)
+		require.Equal(t, int32(i), res.EthTxIndex)
+		require.Equal(t, uint64(21000), res.GasUsed)
+		require.False(t, res.Failed)
+	}
+
+	logs, err := backend.GetTransactionLogs(ctx, msgs[1].Hash())
+	require.NoError(t, err)
+	require.Len(t, logs, 1)
+
+	receipt, err := backend.GetTransactionReceipt(ctx, buildMsgEthereumTxWithNonce(t, 3).Hash())
+	require.NoError(t, err)
+	require.Nil(t, receipt, "an unmined tx still has no receipt")
+
+	// the index holds the latest height already: nothing is scanned
+	backend.Indexer = &lastIndexedAt{last: *latest}
+	*blockCalls = 0
+	_, err = backend.getTxByEthHashOrUnindexed(ctx, msgs[0].Hash())
+	require.Error(t, err)
+	require.Zero(t, *blockCalls)
+}
+
+// TestLookupByHashIndexCatchesUp: the index finishes a height between the
+// lookup that misses and the read of the indexed height. The scan must still
+// cover that height, or the tx is found by neither.
+func TestLookupByHashIndexCatchesUp(t *testing.T) {
+	backend, msgs, latest, _ := unindexedChain(t)
+	backend.Indexer = &catchingUpIndex{last: *latest - 1, height: *latest}
+
+	res, err := backend.getTxByEthHashOrUnindexed(context.Background(), msgs[0].Hash())
+	require.NoError(t, err)
+	require.Equal(t, *latest, res.Height)
+}
+
+// TestLookupByHashCachesBlocks: repeated misses (receipt polls for a pending
+// tx) read each of the newest blocks once, not on every lookup.
+func TestLookupByHashCachesBlocks(t *testing.T) {
+	backend, msgs, latest, blockCalls := unindexedChain(t)
+	ctx := context.Background()
+	pending := buildMsgEthereumTxWithNonce(t, 2).Hash()
+
+	_, err := backend.getTxByEthHashOrUnindexed(ctx, pending)
+	require.Error(t, err)
+	require.Equal(t, int64(maxUnindexedBlocks), *blockCalls, "a miss scans at most maxUnindexedBlocks heights")
+
+	*blockCalls = 0
+	_, err = backend.getTxByEthHashOrUnindexed(ctx, pending)
+	require.Error(t, err)
+	res, err := backend.getTxByEthHashOrUnindexed(ctx, msgs[1].Hash())
+	require.NoError(t, err)
+	require.Equal(t, int32(1), res.EthTxIndex)
+	require.Zero(t, *blockCalls, "no new block: nothing is reread")
+
+	*latest++
+	_, err = backend.getTxByEthHashOrUnindexed(ctx, pending)
+	require.Error(t, err)
+	require.Equal(t, int64(1), *blockCalls, "only the new block is read")
+
+	// receipts of a cached block do not modify the cached entries
+	*blockCalls = 0
+	resBlock, err := backend.RPCClient.Block(ctx, new(int64(300)))
+	require.NoError(t, err)
+	blockRes, err := backend.RPCClient.BlockResults(ctx, new(int64(300)))
+	require.NoError(t, err)
+	_, err = backend.ReceiptsFromCometBlock(ctx, resBlock, blockRes, msgs[1:])
+	require.NoError(t, err)
+	res, err = backend.getTxByEthHashOrUnindexed(ctx, msgs[1].Hash())
+	require.NoError(t, err)
+	require.Equal(t, int32(1), res.EthTxIndex)
+}
+
+// unindexedCache keeps the newest unindexedCacheHeights heights.
+func TestUnindexedCacheEvictsLowest(t *testing.T) {
+	c := newUnindexedCache()
+	for h := int64(1); h <= unindexedCacheHeights+2; h++ {
+		c.put(h, nil)
+	}
+	for h := int64(1); h <= unindexedCacheHeights+2; h++ {
+		_, ok := c.get(h)
+		require.Equal(t, h > 2, ok, "height %d", h)
+	}
+	var nilCache *unindexedCache
+	_, ok := nilCache.get(1)
+	require.False(t, ok)
+	require.NotNil(t, nilCache.put(1, nil))
+}
+
+// eth_gasPrice builds the latest header, receipts included, so it must not
+// fail while the head block's txs are not indexed yet (#1358).
+func TestGasPriceUnindexedHead(t *testing.T) {
+	if evmtypes.GetEthChainConfig() == nil {
+		require.NoError(t, evmtypes.SetChainConfig(nil)) // the header reads the fork schedule
+	}
+	backend, _, _, _ := unindexedChain(t)
+
+	// a London block with a base fee: GasPrice suggests tip + base fee
+	baseFee := sdkmath.NewInt(1_000_000_000)
+	mockEVMQueryClient := backend.QueryClient.QueryClient.(*mocks.EVMQueryClient)
+	for i := len(mockEVMQueryClient.ExpectedCalls) - 1; i >= 0; i-- {
+		if mockEVMQueryClient.ExpectedCalls[i].Method == "BaseFee" {
+			mockEVMQueryClient.ExpectedCalls = append(mockEVMQueryClient.ExpectedCalls[:i], mockEVMQueryClient.ExpectedCalls[i+1:]...)
+		}
+	}
+	mockEVMQueryClient.On("BaseFee", mock.Anything, mock.Anything).
+		Return(&evmtypes.QueryBaseFeeResponse{BaseFee: &baseFee}, nil)
+	backend.QueryClient.FeeMarket.(*mocks.FeeMarketQueryClient).
+		On("Params", mock.Anything, mock.Anything).
+		Return(&feemarkettypes.QueryParamsResponse{Params: feemarkettypes.DefaultParams()}, nil)
+	mockEVMQueryClient.On("ValidatorAccount", mock.Anything, mock.Anything).
+		Return(nil, errors.New("no validator")).Maybe()
+	mockEVMQueryClient.On("GlobalMinGasPrice", mock.Anything, mock.Anything).
+		Return(&evmtypes.QueryGlobalMinGasPriceResponse{MinGasPrice: sdkmath.ZeroInt()}, nil)
+	mockClient := backend.ClientCtx.Client.(*mocks.Client)
+	mockClient.On("ConsensusParams", mock.Anything, mock.Anything).
+		Return(nil, errors.New("no consensus params")).Maybe()
+
+	price, err := backend.GasPrice(rpctypes.NewContextWithHeight(1))
+	require.NoError(t, err)
+	require.True(t, price.ToInt().Cmp(baseFee.BigInt()) >= 0, "gas price %s is below the base fee", price)
+}
+
+// TestEndpointsByHashUnindexed: each endpoint that looks a tx up by hash
+// returns a tx found only in the newest, not yet indexed block. The index
+// misses every lookup, so without the fallback each returns null, empty logs
+// or an error.
+func TestEndpointsByHashUnindexed(t *testing.T) {
+	const height = int64(300)
+	setup := func(t *testing.T) (*Backend, []*evmtypes.MsgEthereumTx) {
+		t.Helper()
+		if evmtypes.GetEthChainConfig() == nil {
+			require.NoError(t, evmtypes.SetChainConfig(nil))
+		}
+		backend, msgs, _, _ := unindexedChain(t)
+		// not in the mempool either
+		backend.ClientCtx.Client.(*mocks.Client).On("UnconfirmedTxs", mock.Anything, mock.Anything).
+			Return(&tmrpctypes.ResultUnconfirmedTxs{}, nil).Maybe()
+		return backend, msgs
+	}
+	ctx := context.Background()
+
+	t.Run("GetTransactionByHash", func(t *testing.T) {
+		backend, msgs := setup(t)
+		for i, msg := range msgs {
+			tx, err := backend.GetTransactionByHash(ctx, msg.Hash())
+			require.NoError(t, err)
+			require.NotNil(t, tx, "tx %d", i)
+			require.Equal(t, msg.Hash(), tx.Hash)
+			require.Equal(t, common.BigToHash(big.NewInt(height)), *tx.BlockHash)
+			require.Equal(t, big.NewInt(height), tx.BlockNumber.ToInt())
+			require.Equal(t, uint64(i), uint64(*tx.TransactionIndex))
+		}
+	})
+
+	t.Run("GetTransactionReceipt", func(t *testing.T) {
+		backend, msgs := setup(t)
+		for i, msg := range msgs {
+			receipt, err := backend.GetTransactionReceipt(ctx, msg.Hash())
+			require.NoError(t, err)
+			require.NotNil(t, receipt, "tx %d", i)
+			require.Equal(t, msg.Hash(), receipt["transactionHash"])
+			require.Equal(t, hexutil.Uint64(height), receipt["blockNumber"])
+			require.Equal(t, hexutil.Uint64(i), receipt["transactionIndex"])
+			require.Equal(t, hexutil.Uint64(21000), receipt["gasUsed"])
+			require.Equal(t, hexutil.Uint(ethtypes.ReceiptStatusSuccessful), receipt["status"])
+			logs := receipt["logs"].([]*ethtypes.Log)
+			require.Len(t, logs, 1)
+			require.Equal(t, unindexedLogAddr, logs[0].Address)
+		}
+	})
+
+	t.Run("GetTransactionLogs", func(t *testing.T) {
+		backend, msgs := setup(t)
+		for i, msg := range msgs {
+			logs, err := backend.GetTransactionLogs(ctx, msg.Hash())
+			require.NoError(t, err)
+			require.Len(t, logs, 1, "tx %d", i)
+			require.Equal(t, unindexedLogAddr, logs[0].Address)
+			require.Equal(t, []common.Hash{common.BigToHash(big.NewInt(int64(i)))}, logs[0].Topics)
+			require.Equal(t, msg.Hash(), logs[0].TxHash)
+			require.Equal(t, uint64(height), logs[0].BlockNumber)
+		}
+	})
+
+	t.Run("TraceTransaction", func(t *testing.T) {
+		backend, msgs := setup(t)
+		backend.ClientCtx.Client.(*mocks.Client).On("ConsensusParams", mock.Anything, mock.Anything).
+			Return(&tmrpctypes.ResultConsensusParams{ConsensusParams: *tmtypes.DefaultConsensusParams()}, nil)
+		var req *evmtypes.QueryTraceTxRequest
+		backend.QueryClient.QueryClient.(*mocks.EVMQueryClient).On("TraceTx", mock.Anything, mock.Anything).
+			Run(func(args mock.Arguments) { req = args.Get(1).(*evmtypes.QueryTraceTxRequest) }).
+			Return(&evmtypes.QueryTraceTxResponse{Data: []byte(`{"gas":21000}`)}, nil)
+
+		res, err := backend.TraceTransaction(ctx, msgs[1].Hash(), nil)
+		require.NoError(t, err)
+		require.Equal(t, map[string]interface{}{"gas": float64(21000)}, res)
+		require.NotNil(t, req)
+		require.Equal(t, msgs[1].Hash(), req.Msg.Hash())
+		require.Equal(t, height, req.BlockNumber)
+		require.Len(t, req.Predecessors, 1)
+		require.Equal(t, msgs[0].Hash(), req.Predecessors[0].Hash())
+	})
 }
