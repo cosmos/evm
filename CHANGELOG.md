@@ -117,6 +117,7 @@
 - [\#1061](https://github.com/cosmos/evm/pull/1061) Block nested ICS20 forwarding in source callbacks.
 - [\#1050](https://github.com/cosmos/evm/pull/1050) Align precompile gas calculation with expected EVM gas semantics.
 - [\#1107](https://github.com/cosmos/evm/pull/1107) Skip StateDB commit error transactions during receipt conversion to prevent `invalid message index` errors in block RPCs.
+- [\#1186](https://github.com/cosmos/evm/pull/1186) Enforce EIP-7623 calldata floor on final gas used.
 - [\#1216](https://github.com/cosmos/evm/pull/1216) Fix blocking on mempool event bus unsubscribe.
 - [GHSA-m8j9-7x4m-73vw](https://github.com/cosmos/evm/security/advisories/GHSA-m8j9-7x4m-73vw) (state-breaking) Refuse EVM account and balance writes to any module account address regardless of amount, and check the reservation before persisting the account, so a reserved-but-never-materialised module address cannot be squatted by a plain `BaseAccount`.
 - [\#1244](https://github.com/cosmos/evm/pull/1244) Avoid node crash from panics in the mempool insert queue.
