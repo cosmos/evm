@@ -67,7 +67,7 @@ require (
 	github.com/cosmos/gogogateway v1.2.0 // indirect
 	github.com/cosmos/gogoproto v1.7.2 // indirect
 	github.com/cosmos/iavl v1.2.9 // indirect
-	github.com/cosmos/ibc-go/v11 v11.3.0-rc.0 // indirect
+	github.com/cosmos/ibc-go/v11 v11.3.0 // indirect
 	github.com/cosmos/ics23/go v0.11.0 // indirect
 	github.com/cosmos/ledger-cosmos-go v1.0.1 // indirect
 	github.com/crate-crypto/go-eth-kzg v1.5.0 // indirect
