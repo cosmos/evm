@@ -18,7 +18,7 @@ import (
 func TestUpdateClientEmptyClientMessage(t *testing.T) {
 	cdc := codec.NewProtoCodec(codectypes.NewInterfaceRegistry())
 	// The client keeper is nil on purpose: the call must fail before reaching it.
-	p := NewPrecompile(cdc, nil)
+	p := NewPrecompile(cdc, nil, nil)
 
 	emptyTypeURL, err := (&codectypes.Any{Value: []byte{0x01, 0x02}}).Marshal()
 	require.NoError(t, err)
