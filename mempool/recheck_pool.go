@@ -215,6 +215,9 @@ func (m *RecheckMempool) Insert(_ context.Context, tx sdk.Tx) (err error) {
 		return fmt.Errorf("ante handler failed: %w", err)
 	}
 
+	// the inner pool stores GasWanted for its own Select iterator. block
+	// proposals read the declared gas through pooledTxWithDeclaredGas instead,
+	// which equals this limit for a cosmos tx.
 	var opt sdkmempool.InsertOption
 	if gm := anteCtx.GasMeter(); gm != nil {
 		opt.GasWanted = gm.Limit()
