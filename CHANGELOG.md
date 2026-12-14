@@ -16,6 +16,8 @@
 
 - [\#1146](https://github.com/cosmos/evm/pull/1146) Remove `EndBlocker` based mempool updates, use `PrepareCheckStater` instead.
 - Remove the RIP-7212 `precompiles/p256` precompile, `crypto/secp256r1`, `StaticPrecompiles.WithP256Precompile` and `P256PrecompileAddress` in favor of go-ethereum's Osaka `P256VERIFY` precompile at the same address, and rename `StaticPrecompiles.WithPraguePrecompiles` to `WithOsakaPrecompiles`. Existing `0x100` entries in `ActiveStaticPrecompiles` remain valid and need no migration.
+- [\#1362](https://github.com/cosmos/evm/pull/1362) `Mempool.Insert` and `NoOpMempool.Insert` take an `sdkmempool.InsertOption` argument, the mempool iterators' `Tx()` returns `sdkmempool.PooledTx` instead of `sdk.Tx`, and `Mempool.SelectBy` takes a `func(sdkmempool.PooledTx) bool` filter, following Cosmos SDK v0.55.
+- [\#1362](https://github.com/cosmos/evm/pull/1362) Add `stakingtypes.KeyRotationFeePoolName` with the `Burner` permission to the evmd module account permissions. Chains on SDK v0.55 require it for validator consensus key rotation.
 
 ### IMPROVEMENTS
 
@@ -37,6 +39,8 @@
 - [\#1220](https://github.com/cosmos/evm/pull/1220) Use latest block for setting txn defaults in rpc call.
 - [\#1232](https://github.com/cosmos/evm/pull/1232) Validate ICS-20 acknowledgement encoding in the erc20 IBC v2 middleware.
 - [\#1243](https://github.com/cosmos/evm/pull/1243) Deploy contracts from an EOA rather than a module account in the test helpers. It is also now required: contract creation bumps the sender's nonce, `SetAccount` persists nonce and balance together, and the EVM commit path may not write a module account's balance.
+- [\#1362](https://github.com/cosmos/evm/pull/1362) Keep a signer's later transactions in the recheck pool when a transaction fails recheck on its timeout height or timestamp. Each later transaction is rechecked on its own.
+- [\#1362](https://github.com/cosmos/evm/pull/1362) Keep consensus params in the genesis files written by the `testnet` command.
 
 ### FEATURES
 
