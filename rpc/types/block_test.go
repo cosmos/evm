@@ -100,3 +100,65 @@ func TestUnmarshalBlockNumberOrHash(t *testing.T) {
 		}
 	}
 }
+
+// TestBlockNumberUnmarshalJSONInvalidString probes JSON strings that are not
+// block tags. A string without the 0x prefix must parse as a decimal block
+// number, and anything else must be rejected with an error.
+func TestBlockNumberUnmarshalJSONInvalidString(t *testing.T) {
+	testCases := []struct {
+		name    string
+		input   []byte
+		want    BlockNumber
+		expPass bool
+	}{
+		{
+			name:  "non numeric string",
+			input: []byte(`"abc"`),
+		},
+		{
+			name:  "fractional string",
+			input: []byte(`"1.5"`),
+		},
+		{
+			name:  "invalid hex digits",
+			input: []byte(`"0xzz"`),
+		},
+		{
+			name:  "wrong tag case",
+			input: []byte(`"Latest"`),
+		},
+		{
+			name:  "negative",
+			input: []byte(`"-1"`),
+		},
+		{
+			name:  "trailing junk",
+			input: []byte(`"12abc"`),
+		},
+		{
+			name:    "decimal string",
+			input:   []byte(`"10"`),
+			want:    10,
+			expPass: true,
+		},
+		{
+			name:    "hex string",
+			input:   []byte(`"0x10"`),
+			want:    16,
+			expPass: true,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var bn BlockNumber
+			err := bn.UnmarshalJSON(tc.input)
+			if tc.expPass {
+				require.NoError(t, err)
+				require.Equal(t, tc.want, bn)
+			} else {
+				require.Error(t, err)
+			}
+		})
+	}
+}
