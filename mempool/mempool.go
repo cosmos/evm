@@ -354,7 +354,13 @@ func (m *Mempool) insert(tx sdk.Tx) (<-chan error, error) {
 		// there are multiple messages in this tx and one or more of them is an
 		// evm tx, this is invalid
 		return nil, err
+	case errors.Is(err, ErrNoMessages):
+		return nil, err
 	default:
+		if err := ValidateBasicTxMsgs(tx); err != nil {
+			return nil, err
+		}
+
 		// we push the tx onto the cosmos insert queue so the tx will be
 		// inserted at a later point. We get back a subscription that the
 		// insert queue will use to notify the caller of any errors that
@@ -440,8 +446,6 @@ func (m *Mempool) Remove(tx sdk.Tx) error {
 func (m *Mempool) RemoveWithReason(_ context.Context, tx sdk.Tx, reason sdkmempool.RemoveReason) error {
 	msgEthereumTx, err := evmTxFromCosmosTx(tx)
 	switch {
-	case errors.Is(err, ErrNoMessages):
-		return err
 	case err != nil:
 		// unable to parse evm tx -> process as cosmos tx
 		return m.removeCosmosTx(tx, reason)

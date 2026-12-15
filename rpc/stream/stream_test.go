@@ -118,3 +118,24 @@ func TestStreamReadFromEnd(t *testing.T) {
 	require.Equal(t, []int{2}, items)
 	require.Equal(t, 2, offset)
 }
+
+func TestStreamSubscribeFrom(t *testing.T) {
+	stream := NewStream[int](16, 31)
+	stream.Add(1)
+
+	// An item added between LastID and the subscriber's first read is delivered.
+	offset := stream.LastID()
+	require.Equal(t, 1, offset)
+	stream.Add(2)
+
+	// The timeout fails the test, instead of hanging it, if the item is skipped.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var got []int
+	require.NoError(t, stream.SubscribeFrom(ctx, offset, func(items []int, _ int) error {
+		got = append(got, items...)
+		cancel()
+		return nil
+	}))
+	require.Equal(t, []int{2}, got)
+}

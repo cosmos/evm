@@ -103,3 +103,17 @@ func TestCreateEIP712MessagePayloadPreservesTypedObjects(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, payload.payload.Get("msg0.value.details").IsObject())
 }
+
+func TestStringifyJSONMsgFieldsPreservesExactEncoding(t *testing.T) {
+	t.Parallel()
+
+	// Expected output matches the previous sjson-based rewrite byte for byte,
+	// so derived EIP-712 sign bytes are unchanged.
+	in := `{ "a" : [ {"msg": {"x":"<&>","u":"é"}} , {"b":{"msg":[1, {"c":2}]}} ],
+	"msg": {} ,"z":{"msg":"s","n":[[{"msg":{"k":"\"q\""}}]]}}`
+	expected := "{ \"a\" : [ {\"msg\": \"{\\\"x\\\":\\\"\\u003c\\u0026\\u003e\\\",\\\"u\\\":\\\"é\\\"}\"} , {\"b\":{\"msg\":\"[1, {\\\"c\\\":2}]\"}} ],\n\t\"msg\": \"{}\" ,\"z\":{\"msg\":\"s\",\"n\":[[{\"msg\":\"{\\\"k\\\":\\\"\\\\\\\"q\\\\\\\"\\\"}\"}]]}}"
+
+	out, err := stringifyJSONMsgFields(gjson.Parse(in))
+	require.NoError(t, err)
+	require.Equal(t, expected, out.Raw)
+}
