@@ -543,6 +543,20 @@ func TestMempool_Recheck(t *testing.T) {
 			},
 		},
 		{
+			name: "uncommitted nonce fails after an earlier commit - removes it and higher nonces",
+			insertTxs: []accountTx{
+				{account: 0, nonce: 1},
+				{account: 0, nonce: 2},
+			},
+			failTxs: []accountTx{
+				{account: 0, nonce: 1},
+			},
+			committed: []accountTx{
+				{account: 0, nonce: 0},
+			},
+			expectedRemain: []accountTx{},
+		},
+		{
 			name: "account read panics - evicts higher nonces",
 			insertTxs: []accountTx{
 				{account: 0, nonce: 0},

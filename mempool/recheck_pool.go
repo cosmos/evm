@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -530,15 +531,13 @@ func (m *RecheckMempool) runRecheck(done chan struct{}, newHead *ethtypes.Header
 				keepFuturesOnError = true
 			} else {
 				// a tx whose sequence is below every signer's account sequence
-				// in the recheck state has had its nonce used, either by a
-				// committed block or by an earlier tx rechecked in this pass,
-				// so the signers' later txs have no nonce gap. keep them
+				// in the recheck state has had its nonce used by a committed
+				// block, so the signers' later txs have no nonce gap. keep them
 				// whatever the error: an ante check that runs before the
 				// sequence check can fail such a tx with an error other than
-				// ErrWrongSequence. read the sequences from a fresh branch,
-				// since the failed ante run may have written to ctx.
-				committedCtx, _ := m.rechecker.GetContext()
-				keepFuturesOnError = m.sequencesUsed(committedCtx, signers)
+				// ErrWrongSequence.
+				recheckCtx, _ := m.rechecker.GetContext()
+				keepFuturesOnError = m.sequencesUsed(recheckCtx, signers)
 			}
 		}
 
@@ -588,7 +587,7 @@ func (m *RecheckMempool) runRecheck(done chan struct{}, newHead *ethtypes.Header
 func (m *RecheckMempool) sequencesUsed(ctx sdk.Context, signers []sdkmempool.SignerData) (used bool) {
 	defer func() {
 		if r := recover(); r != nil {
-			m.logger.Error("reading account sequences panicked during recheck", "panic", r)
+			m.logger.Error("reading account sequences panicked during recheck", "panic", r, "stack", string(debug.Stack()))
 			used = false
 		}
 	}()
