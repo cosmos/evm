@@ -4,6 +4,7 @@
 
 ### DEPENDENCIES
 
+- [\#1362](https://github.com/cosmos/evm/pull/1362) Bump Cosmos SDK to `v0.55.2`, CometBFT to `v0.40.1` and IAVL to `v1.2.9`. Bump `ibc-go` to `v11.3.0`.
 - [\#1398](https://github.com/cosmos/evm/pull/1398) Bump Go dependencies: `go.opentelemetry.io/otel` `v1.46.0` -> `v1.48.0` (with `otel/log` `v0.19.0` -> `v1.48.0` and the rest of the OpenTelemetry family moved to match), `google.golang.org/grpc` `v1.83.2` -> `v1.85.1`, `google.golang.org/protobuf` `v1.36.11` -> `v1.36.12`, `golang.org/x/net` `v0.58.0` -> `v0.65.0`, `golang.org/x/sys` `v0.47.0` -> `v0.51.0`, `golang.org/x/crypto` `v0.55.0` -> `v0.61.0`, `golang.org/x/sync` `v0.22.0` -> `v0.25.0`, `golang.org/x/text` `v0.41.0` -> `v0.45.0`, `github.com/hashicorp/go-metrics` `v0.5.4` -> `v0.7.0`, `github.com/gammazero/deque` `v1.2.1` -> `v1.2.4`, `github.com/tidwall/gjson` `v1.18.0` -> `v1.21.3`, `github.com/tidwall/sjson` `v1.2.5` -> `v1.2.12`, `github.com/onsi/ginkgo/v2` `v2.23.4` -> `v2.36.0`, `github.com/onsi/gomega` `v1.38.0` -> `v1.45.0`, and in the JSON-RPC simulator `github.com/fatih/color` `v1.16.0` -> `v1.19.0` and `github.com/status-im/keycard-go` `v0.2.0` -> `v0.3.3`.
 - [\#1398](https://github.com/cosmos/evm/pull/1398) Bump npm dependencies: `hardhat` `2.29.0` -> `2.30.0`, `@nomicfoundation/hardhat-verify` `2.1.3` -> `2.1.4`, `undici` `6.28.1` -> `6.29.1`, `adm-zip` `0.4.16` -> `0.6.1`, `follow-redirects` `1.16.0` -> `1.16.3`, `handlebars` `4.7.9` -> `4.7.10`, `pbkdf2` `3.1.5` -> `3.1.7`, `serialize-javascript` `7.1.2` -> `7.1.5`, `body-parser` `1.20.8` -> `1.20.9` and `qs` `6.15.3` -> `6.15.4`.
 - [\#1371](https://github.com/cosmos/evm/pull/1371) Bump `grpc` to `v1.83.2` (GO-2026-6348, GO-2026-6443) and `sonic` to `v1.15.5` for Go 1.27 builds.
@@ -15,6 +16,8 @@
 
 - [\#1146](https://github.com/cosmos/evm/pull/1146) Remove `EndBlocker` based mempool updates, use `PrepareCheckStater` instead.
 - Remove the RIP-7212 `precompiles/p256` precompile, `crypto/secp256r1`, `StaticPrecompiles.WithP256Precompile` and `P256PrecompileAddress` in favor of go-ethereum's Osaka `P256VERIFY` precompile at the same address, and rename `StaticPrecompiles.WithPraguePrecompiles` to `WithOsakaPrecompiles`. Existing `0x100` entries in `ActiveStaticPrecompiles` remain valid and need no migration.
+- [\#1362](https://github.com/cosmos/evm/pull/1362) `Mempool.Insert` and `NoOpMempool.Insert` take an `sdkmempool.InsertOption` argument, the mempool iterators' `Tx()` returns `sdkmempool.PooledTx` instead of `sdk.Tx`, and `Mempool.SelectBy` takes a `func(sdkmempool.PooledTx) bool` filter, following Cosmos SDK v0.55.
+- [\#1362](https://github.com/cosmos/evm/pull/1362) Add `stakingtypes.KeyRotationFeePoolName` with the `Burner` permission to the evmd module account permissions. Chains on SDK v0.55 require it for validator consensus key rotation.
 
 ### IMPROVEMENTS
 
@@ -36,6 +39,8 @@
 - [\#1220](https://github.com/cosmos/evm/pull/1220) Use latest block for setting txn defaults in rpc call.
 - [\#1232](https://github.com/cosmos/evm/pull/1232) Validate ICS-20 acknowledgement encoding in the erc20 IBC v2 middleware.
 - [\#1243](https://github.com/cosmos/evm/pull/1243) Deploy contracts from an EOA rather than a module account in the test helpers. It is also now required: contract creation bumps the sender's nonce, `SetAccount` persists nonce and balance together, and the EVM commit path may not write a module account's balance.
+- [\#1362](https://github.com/cosmos/evm/pull/1362) Keep a signer's later transactions in the recheck pool when a transaction fails recheck on its timeout height or timestamp. Each later transaction is rechecked on its own.
+- [\#1362](https://github.com/cosmos/evm/pull/1362) Keep consensus params in the genesis files written by the `testnet` command.
 
 ### FEATURES
 
