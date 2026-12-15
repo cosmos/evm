@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"go.opentelemetry.io/otel"
 
 	rpcclient "github.com/cometbft/cometbft/rpc/client"
@@ -51,12 +52,12 @@ func (s *PublicAPI) Listening() bool {
 }
 
 // PeerCount returns the number of peers currently connected to the client.
-func (s *PublicAPI) PeerCount() int {
+func (s *PublicAPI) PeerCount() hexutil.Uint {
 	ctx, span := tracer.Start(context.Background(), "PeerCount")
 	defer span.End()
 	netInfo, err := s.tmClient.NetInfo(ctx)
 	if err != nil {
 		return 0
 	}
-	return len(netInfo.Peers)
+	return hexutil.Uint(len(netInfo.Peers))
 }
