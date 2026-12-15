@@ -13,6 +13,7 @@
 
 ### API-BREAKING
 
+- [\#1320](https://github.com/cosmos/evm/pull/1320) Let the erc20 precompile transfer through any bank keeper that implements `cmn.BankKeeper`, including a `*BaseKeeper` and keepers that wrap the bank keeper, instead of reverting with `invalid keeper type`. `cmn.BankKeeper` now also requires `IsSendEnabledCoins`.
 - [\#1146](https://github.com/cosmos/evm/pull/1146) Remove `EndBlocker` based mempool updates, use `PrepareCheckStater` instead.
 - Remove the RIP-7212 `precompiles/p256` precompile, `crypto/secp256r1`, `StaticPrecompiles.WithP256Precompile` and `P256PrecompileAddress` in favor of go-ethereum's Osaka `P256VERIFY` precompile at the same address, and rename `StaticPrecompiles.WithPraguePrecompiles` to `WithOsakaPrecompiles`. Existing `0x100` entries in `ActiveStaticPrecompiles` remain valid and need no migration.
 
