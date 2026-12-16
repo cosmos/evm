@@ -12,6 +12,8 @@
 
 ### BUG FIXES
 
+- [\#1378](https://github.com/cosmos/evm/pull/1378) (state-breaking) Keep the EIP-7702 authorizations of a SetCode tx when its call fails, as go-ethereum does, instead of dropping the delegation and the authority nonce bump.
+
 ## v0.8.0
 
 Follow the [migration document](docs/migrations/v0.7.x_to_v0.8.0.md) for upgrade instructions.
