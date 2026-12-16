@@ -6,11 +6,15 @@
 
 ### API-BREAKING
 
+- [\#1270](https://github.com/cosmos/evm/pull/1270) Add `DeleteNewContractAccount` to `statedb.Keeper` and the expected EVM keeper interfaces; downstream implementations must provide the new method.
+
 ### IMPROVEMENTS
 
 ### FEATURES
 
 ### BUG FIXES
+
+- [\#1270](https://github.com/cosmos/evm/pull/1270) Fix EIP-6780 `SELFDESTRUCT` for contract creation at pre-funded addresses when init code produces no runtime code.
 
 ## v0.8.0
 
