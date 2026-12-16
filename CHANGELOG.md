@@ -12,6 +12,8 @@
 
 ### BUG FIXES
 
+- [\#1370](https://github.com/cosmos/evm/pull/1370) JSON-RPC: accept the `safe` tag for block-number-or-hash params, stop `eth_getLogs` from block `0x0` returning the latest block's logs, and stop `SetTxDefaults` panicking when `from` is omitted.
+
 ## v0.8.0
 
 Follow the [migration document](docs/migrations/v0.7.x_to_v0.8.0.md) for upgrade instructions.
