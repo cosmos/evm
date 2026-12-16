@@ -12,6 +12,8 @@
 
 ### BUG FIXES
 
+- [\#1414](https://github.com/cosmos/evm/pull/1414) `keys add` uses the app's keyring options, also with `--dry-run`, instead of always `eth_secp256k1`.
+
 ## v0.8.0
 
 Follow the [migration document](docs/migrations/v0.7.x_to_v0.8.0.md) for upgrade instructions.
