@@ -20,6 +20,7 @@ import (
 	"cosmossdk.io/math"
 
 	"github.com/cosmos/cosmos-sdk/crypto"
+	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	signingtypes "github.com/cosmos/cosmos-sdk/types/tx/signing"
 	"github.com/cosmos/cosmos-sdk/x/auth/signing"
@@ -162,6 +163,7 @@ func (s *TestSuite) TestSendTransaction() {
 
 func (s *TestSuite) TestSign() {
 	from, priv := utiltx.NewAddrKey()
+	cosmosKey := secp256k1.GenPrivKey()
 	testCases := []struct {
 		name         string
 		registerMock func()
@@ -187,6 +189,17 @@ func (s *TestSuite) TestSign() {
 			nil,
 			true,
 		},
+		{
+			"fail - key makes no Ethereum signature",
+			func() {
+				armor := crypto.EncryptArmorPrivKey(cosmosKey, "", "secp256k1")
+				err := s.backend.ClientCtx.Keyring.ImportPrivKey("cosmos_key", armor, "")
+				s.Require().NoError(err)
+			},
+			common.BytesToAddress(cosmosKey.PubKey().Address()),
+			nil,
+			false,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -209,6 +222,16 @@ func (s *TestSuite) TestSign() {
 
 func (s *TestSuite) TestSignTypedData() {
 	from, priv := utiltx.NewAddrKey()
+	cosmosKey := secp256k1.GenPrivKey()
+	typedData := apitypes.TypedData{
+		Types: apitypes.Types{
+			"EIP712Domain": {{Name: "name", Type: "string"}},
+			"Msg":          {{Name: "text", Type: "string"}},
+		},
+		PrimaryType: "Msg",
+		Domain:      apitypes.TypedDataDomain{Name: "test"},
+		Message:     apitypes.TypedDataMessage{"text": "hello"},
+	}
 	testCases := []struct {
 		name           string
 		registerMock   func()
@@ -234,7 +257,28 @@ func (s *TestSuite) TestSignTypedData() {
 			apitypes.TypedData{},
 			false,
 		},
-		// TODO: Generate a TypedData msg
+		{
+			"pass - sign TypedData",
+			func() {
+				armor := crypto.EncryptArmorPrivKey(priv, "", "eth_secp256k1")
+				err := s.backend.ClientCtx.Keyring.ImportPrivKey("test_key", armor, "")
+				s.Require().NoError(err)
+			},
+			from,
+			typedData,
+			true,
+		},
+		{
+			"fail - key makes no Ethereum signature",
+			func() {
+				armor := crypto.EncryptArmorPrivKey(cosmosKey, "", "secp256k1")
+				err := s.backend.ClientCtx.Keyring.ImportPrivKey("cosmos_key", armor, "")
+				s.Require().NoError(err)
+			},
+			common.BytesToAddress(cosmosKey.PubKey().Address()),
+			typedData,
+			false,
+		},
 	}
 
 	for _, tc := range testCases {
