@@ -11,6 +11,7 @@ import (
 	"github.com/cosmos/evm/server/config"
 
 	"github.com/cosmos/cosmos-sdk/crypto/keys/ed25519"
+	"github.com/cosmos/cosmos-sdk/crypto/keys/mldsa65"
 	kmultisig "github.com/cosmos/cosmos-sdk/crypto/keys/multisig"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256r1"
@@ -46,6 +47,13 @@ func TestConsumeSignatureVerificationGas(t *testing.T) {
 
 	ethsecKey, _ := ethsecp256k1.GenerateKey()
 	skR1, _ := secp256r1.GenPrivKey()
+	mldsaKey, err := mldsa65.GenPrivKey()
+	require.NoError(t, err)
+	mldsaMultisigKey := kmultisig.NewLegacyAminoPubKey(1, []cryptotypes.PubKey{mldsaKey.PubKey()})
+	mldsaMultisignature := multisig.NewMultisig(1)
+	require.NoError(t, multisig.AddSignatureFromPubKey(
+		mldsaMultisignature, &signing.SingleSignatureData{}, mldsaKey.PubKey(), mldsaMultisigKey.GetPubKeys(),
+	))
 
 	type args struct {
 		meter  storetypes.GasMeter
@@ -78,6 +86,12 @@ func TestConsumeSignatureVerificationGas(t *testing.T) {
 			false,
 		},
 		{
+			"PubKeyMlDsa65",
+			args{storetypes.NewInfiniteGasMeter(), nil, mldsaKey.PubKey(), params},
+			p.SigVerifyCostMlDsa65,
+			false,
+		},
+		{
 			"PubKeySecp256r1",
 			args{storetypes.NewInfiniteGasMeter(), nil, skR1.PubKey(), params},
 			p.SigVerifyCostSecp256r1(),
@@ -87,6 +101,12 @@ func TestConsumeSignatureVerificationGas(t *testing.T) {
 			"Multisig",
 			args{storetypes.NewInfiniteGasMeter(), multisignature1, multisigKey1, params},
 			expectedCost1,
+			false,
+		},
+		{
+			"MultisigMlDsa65",
+			args{storetypes.NewInfiniteGasMeter(), mldsaMultisignature, mldsaMultisigKey, params},
+			p.SigVerifyCostMlDsa65,
 			false,
 		},
 		{
