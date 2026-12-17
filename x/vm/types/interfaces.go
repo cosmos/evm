@@ -66,6 +66,7 @@ type StakingKeeper interface {
 	GetAllUnbondingDelegations(ctx context.Context, delegator sdk.AccAddress) ([]stakingtypes.UnbondingDelegation, error)
 	GetHistoricalInfo(ctx context.Context, height int64) (stakingtypes.HistoricalInfo, error)
 	GetValidatorByConsAddr(ctx context.Context, consAddr sdk.ConsAddress) (stakingtypes.Validator, error)
+	GetRotationLockedConsAddr(ctx context.Context, consAddr sdk.ConsAddress) (stakingtypes.ConsAddrLockType, sdk.ValAddress, bool, error)
 	ValidatorAddressCodec() address.Codec
 	BondDenom(ctx context.Context) (string, error)
 }
