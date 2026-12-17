@@ -12,6 +12,8 @@
 
 ### BUG FIXES
 
+- [\#1420](https://github.com/cosmos/evm/pull/1420) (state-breaking) Accept transactions signed by ML-DSA-65 accounts and charge `SigVerifyCostMlDsa65` for them.
+
 ## v0.8.0
 
 Follow the [migration document](docs/migrations/v0.7.x_to_v0.8.0.md) for upgrade instructions.
