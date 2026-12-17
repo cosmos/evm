@@ -90,8 +90,12 @@ The pass backend requires GnuPG: https://gnupg.org/
 	return cmd
 }
 
+// runAddCmd keeps the app's keyring options, or uses eth_secp256k1 if it set none.
 func runAddCmd(cmd *cobra.Command, args []string) error {
-	clientCtx := client.GetClientContextFromCmd(cmd).WithKeyringOptions(hd.EthSecp256k1Option())
+	clientCtx := client.GetClientContextFromCmd(cmd)
+	if len(clientCtx.KeyringOptions) == 0 {
+		clientCtx = clientCtx.WithKeyringOptions(hd.EthSecp256k1Option())
+	}
 	clientCtx, err := client.ReadPersistentCommandFlags(clientCtx, cmd.Flags())
 	if err != nil {
 		return err

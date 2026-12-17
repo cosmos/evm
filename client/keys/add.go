@@ -13,7 +13,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	cryptohd "github.com/cosmos/evm/crypto/hd"
 	evmkeyring "github.com/cosmos/evm/crypto/keyring"
 	bip39 "github.com/cosmos/go-bip39"
 	ledger "github.com/cosmos/ledger-cosmos-go"
@@ -90,8 +89,11 @@ func RunAddCmd(ctx client.Context, cmd *cobra.Command, args []string, inBuf *buf
 	}
 
 	if dryRun, _ := cmd.Flags().GetBool(flags.FlagDryRun); dryRun {
-		// use in memory keybase
-		kb = keyring.NewInMemory(ctx.Codec, cryptohd.EthSecp256k1Option())
+		// use an in-memory keybase with the same algorithms
+		kb = keyring.NewInMemory(ctx.Codec, func(options *keyring.Options) {
+			options.SupportedAlgos = keyringAlgos
+			options.SupportedAlgosLedger = ledgerAlgos
+		})
 	} else {
 		_, err = kb.Key(name)
 		if err == nil {
