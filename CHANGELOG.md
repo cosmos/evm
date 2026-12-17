@@ -6,6 +6,8 @@
 
 ### API-BREAKING
 
+- [\#1395](https://github.com/cosmos/evm/pull/1395) Use the staking keeper's `ConsensusAddressCodec` instead of `sdk.ConsAddressFromBech32` in `ValidatorAccount`; `x/vm` `StakingKeeper` adds `ConsensusAddressCodec()`.
+
 ### IMPROVEMENTS
 
 ### FEATURES
