@@ -6,11 +6,15 @@
 
 ### API-BREAKING
 
+- [\#1418](https://github.com/cosmos/evm/pull/1418) Add `GetRotationLockedConsAddr` to the `x/vm` `StakingKeeper` interface.
+
 ### IMPROVEMENTS
 
 ### FEATURES
 
 ### BUG FIXES
+
+- [\#1418](https://github.com/cosmos/evm/pull/1418) (state-breaking) Resolve the block proposer through the pending rotation when a validator's new consensus key proposes the block that applies it, instead of failing every EVM transaction in that block.
 
 ## v0.8.0
 
