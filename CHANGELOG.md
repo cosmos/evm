@@ -12,6 +12,8 @@
 
 ### BUG FIXES
 
+- [\#1422](https://github.com/cosmos/evm/pull/1422) Keep the existing key when `keys add` fails to overwrite it.
+
 ## v0.8.0
 
 Follow the [migration document](docs/migrations/v0.7.x_to_v0.8.0.md) for upgrade instructions.
