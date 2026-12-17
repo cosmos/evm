@@ -1,6 +1,8 @@
 package keeper
 
 import (
+	"errors"
+
 	"github.com/ethereum/go-ethereum/common"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -26,6 +28,17 @@ func (k Keeper) GetCoinbaseAddress(ctx sdk.Context, proposerAddress sdk.ConsAddr
 		return common.Address{}, nil
 	}
 	validator, err := k.stakingKeeper.GetValidatorByConsAddr(ctx, proposerAddress)
+	if errors.Is(err, stakingtypes.ErrNoValidatorFound) {
+		// CometBFT uses a rotated consensus key from the block at whose end x/staking applies the rotation.
+		// Until then, the new key only resolves through the rotation lock.
+		_, valAddr, found, lockErr := k.stakingKeeper.GetRotationLockedConsAddr(ctx, proposerAddress)
+		if lockErr != nil {
+			return common.Address{}, lockErr
+		}
+		if found {
+			return common.BytesToAddress(valAddr), nil
+		}
+	}
 	if err != nil {
 		return common.Address{}, errorsmod.Wrapf(
 			stakingtypes.ErrNoValidatorFound,

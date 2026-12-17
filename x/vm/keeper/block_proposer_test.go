@@ -52,11 +52,25 @@ func (suite *KeeperTestSuite) TestGetCoinbaseAddress() {
 			expectedErr:  false,
 		},
 		{
+			name:         "success - proposer key is a pending key rotation",
+			proposerAddr: proposerConsAddr,
+			malleate: func() {
+				suite.stakingKeeper.On("GetValidatorByConsAddr", mock.Anything, proposerConsAddr).
+					Return(stakingtypes.Validator{}, stakingtypes.ErrNoValidatorFound).Once()
+				suite.stakingKeeper.On("GetRotationLockedConsAddr", mock.Anything, proposerConsAddr).
+					Return(stakingtypes.ConsAddrLockPendingTo, valAddr, true, nil).Once()
+			},
+			expectedAddr: common.BytesToAddress(valAddr.Bytes()),
+			expectedErr:  false,
+		},
+		{
 			name:         "validator not found returns error",
 			proposerAddr: proposerConsAddr,
 			malleate: func() {
 				suite.stakingKeeper.On("GetValidatorByConsAddr", mock.Anything, proposerConsAddr).
 					Return(stakingtypes.Validator{}, stakingtypes.ErrNoValidatorFound).Once()
+				suite.stakingKeeper.On("GetRotationLockedConsAddr", mock.Anything, proposerConsAddr).
+					Return(stakingtypes.ConsAddrLockType(0), sdk.ValAddress(nil), false, nil).Once()
 			},
 			expectedAddr: common.Address{},
 			expectedErr:  true,

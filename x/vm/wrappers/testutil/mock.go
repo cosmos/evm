@@ -563,6 +563,23 @@ func (mr *MockStakingKeeperMockRecorder) GetHistoricalInfo(ctx, height any) *gom
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetHistoricalInfo", reflect.TypeOf((*MockStakingKeeper)(nil).GetHistoricalInfo), ctx, height)
 }
 
+// GetRotationLockedConsAddr mocks base method.
+func (m *MockStakingKeeper) GetRotationLockedConsAddr(ctx context.Context, consAddr types.ConsAddress) (types2.ConsAddrLockType, types.ValAddress, bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetRotationLockedConsAddr", ctx, consAddr)
+	ret0, _ := ret[0].(types2.ConsAddrLockType)
+	ret1, _ := ret[1].(types.ValAddress)
+	ret2, _ := ret[2].(bool)
+	ret3, _ := ret[3].(error)
+	return ret0, ret1, ret2, ret3
+}
+
+// GetRotationLockedConsAddr indicates an expected call of GetRotationLockedConsAddr.
+func (mr *MockStakingKeeperMockRecorder) GetRotationLockedConsAddr(ctx, consAddr any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetRotationLockedConsAddr", reflect.TypeOf((*MockStakingKeeper)(nil).GetRotationLockedConsAddr), ctx, consAddr)
+}
+
 // GetValidatorByConsAddr mocks base method.
 func (m *MockStakingKeeper) GetValidatorByConsAddr(ctx context.Context, consAddr types.ConsAddress) (types2.Validator, error) {
 	m.ctrl.T.Helper()

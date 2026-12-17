@@ -122,6 +122,50 @@ func (_m *StakingKeeper) GetHistoricalInfo(ctx context.Context, height int64) (t
 	return r0, r1
 }
 
+// GetRotationLockedConsAddr provides a mock function with given fields: ctx, consAddr
+func (_m *StakingKeeper) GetRotationLockedConsAddr(ctx context.Context, consAddr cosmos_sdktypes.ConsAddress) (types.ConsAddrLockType, cosmos_sdktypes.ValAddress, bool, error) {
+	ret := _m.Called(ctx, consAddr)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetRotationLockedConsAddr")
+	}
+
+	var r0 types.ConsAddrLockType
+	var r1 cosmos_sdktypes.ValAddress
+	var r2 bool
+	var r3 error
+	if rf, ok := ret.Get(0).(func(context.Context, cosmos_sdktypes.ConsAddress) (types.ConsAddrLockType, cosmos_sdktypes.ValAddress, bool, error)); ok {
+		return rf(ctx, consAddr)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, cosmos_sdktypes.ConsAddress) types.ConsAddrLockType); ok {
+		r0 = rf(ctx, consAddr)
+	} else {
+		r0 = ret.Get(0).(types.ConsAddrLockType)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, cosmos_sdktypes.ConsAddress) cosmos_sdktypes.ValAddress); ok {
+		r1 = rf(ctx, consAddr)
+	} else {
+		if ret.Get(1) != nil {
+			r1 = ret.Get(1).(cosmos_sdktypes.ValAddress)
+		}
+	}
+
+	if rf, ok := ret.Get(2).(func(context.Context, cosmos_sdktypes.ConsAddress) bool); ok {
+		r2 = rf(ctx, consAddr)
+	} else {
+		r2 = ret.Get(2).(bool)
+	}
+
+	if rf, ok := ret.Get(3).(func(context.Context, cosmos_sdktypes.ConsAddress) error); ok {
+		r3 = rf(ctx, consAddr)
+	} else {
+		r3 = ret.Error(3)
+	}
+
+	return r0, r1, r2, r3
+}
+
 // GetValidatorByConsAddr provides a mock function with given fields: ctx, consAddr
 func (_m *StakingKeeper) GetValidatorByConsAddr(ctx context.Context, consAddr cosmos_sdktypes.ConsAddress) (types.Validator, error) {
 	ret := _m.Called(ctx, consAddr)
