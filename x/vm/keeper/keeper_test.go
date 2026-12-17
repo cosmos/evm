@@ -231,3 +231,26 @@ func (suite *KeeperTestSuite) TestValidatorAccountInvalidOperator() {
 	})
 	suite.Require().Error(err)
 }
+
+func (suite *KeeperTestSuite) TestValidatorAccountConsensusAddressCodec() {
+	consCodec := addresscodec.NewBech32Codec("customvalcons")
+	consAddr := sdk.ConsAddress(ed25519.GenPrivKey().PubKey().Address())
+	consAddrStr, err := consCodec.BytesToString(consAddr)
+	suite.Require().NoError(err)
+	_, err = sdk.ConsAddressFromBech32(consAddrStr)
+	suite.Require().Error(err)
+
+	operator := sdk.ValAddress("validator")
+	suite.stakingKeeper.On("ConsensusAddressCodec").Return(consCodec)
+	suite.stakingKeeper.On("ValidatorAddressCodec").
+		Return(addresscodec.NewBech32Codec(sdk.GetConfig().GetBech32ValidatorAddrPrefix()))
+	suite.stakingKeeper.On("GetValidatorByConsAddr", mock.Anything, consAddr).
+		Return(stakingtypes.Validator{OperatorAddress: operator.String()}, nil)
+	suite.accKeeper.On("GetAccount", mock.Anything, sdk.AccAddress(operator)).Return(nil)
+
+	res, err := suite.vmKeeper.ValidatorAccount(suite.ctx, &vmtypes.QueryValidatorAccountRequest{
+		ConsAddress: consAddrStr,
+	})
+	suite.Require().NoError(err)
+	suite.Require().Equal(sdk.AccAddress(operator).String(), res.AccountAddress)
+}
