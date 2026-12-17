@@ -135,8 +135,7 @@ func (b *Backend) Sign(address common.Address, data hexutil.Bytes) (hexutil.Byte
 		return nil, err
 	}
 
-	signature[crypto.RecoveryIDOffset] += 27 // Transform V from 0/1 to 27/28 according to the yellow paper
-	return signature, nil
+	return ethSignature(address, signature)
 }
 
 // SignTypedData signs EIP-712 conformant typed data
@@ -162,6 +161,15 @@ func (b *Backend) SignTypedData(address common.Address, typedData apitypes.Typed
 		return nil, err
 	}
 
-	signature[crypto.RecoveryIDOffset] += 27 // Transform V from 0/1 to 27/28 according to the yellow paper
+	return ethSignature(address, signature)
+}
+
+// ethSignature transforms V from 0/1 to 27/28 according to the yellow paper,
+// for a key that makes 65-byte Ethereum signatures.
+func ethSignature(address common.Address, signature []byte) (hexutil.Bytes, error) {
+	if len(signature) != crypto.SignatureLength {
+		return nil, fmt.Errorf("the key of %s makes no Ethereum signature", address)
+	}
+	signature[crypto.RecoveryIDOffset] += 27
 	return signature, nil
 }
