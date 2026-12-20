@@ -283,6 +283,7 @@ func setDefaultStakingGenesisState(cosmosEVMApp evm.EvmApp, genesisState testuti
 	// Set staking params
 	stakingParams := stakingtypes.DefaultParams()
 	stakingParams.BondDenom = overwriteParams.denom
+	stakingParams.KeyRotationFee.Denom = overwriteParams.denom
 
 	stakingGenesis := stakingtypes.NewGenesisState(
 		stakingParams,

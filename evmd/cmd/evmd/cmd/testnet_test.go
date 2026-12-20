@@ -14,7 +14,9 @@ import (
 
 func TestSetDefaultBlockMaxGas(t *testing.T) {
 	genFile := filepath.Join(t.TempDir(), "genesis.json")
-	require.NoError(t, genutil.ExportGenesisFileWithTime(genFile, "test-1", nil, json.RawMessage("{}"), time.Now()))
+	appGenesis := genutiltypes.NewAppGenesisWithVersion("test-1", json.RawMessage("{}"))
+	appGenesis.GenesisTime = time.Now()
+	require.NoError(t, genutil.ExportGenesisFile(appGenesis, genFile))
 
 	appGenesis, err := genutiltypes.AppGenesisFromFile(genFile)
 	require.NoError(t, err)

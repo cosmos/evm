@@ -3,6 +3,7 @@ package mempool
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"math/big"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/cosmos/cosmos-sdk/client"
 	cryptotypes "github.com/cosmos/cosmos-sdk/crypto/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 	"github.com/cosmos/cosmos-sdk/types/mempool"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 )
@@ -219,7 +221,7 @@ func (s *IntegrationTestSuite) TestTransactionOrderingWithABCIMethodCalls() {
 			}
 			iterator := mpool.Select(ctx.WithBlockHeight(ctx.BlockHeight()+1), nil)
 			for _, txHash := range expTxHashes {
-				actualTxHash := s.getTxHash(iterator.Tx())
+				actualTxHash := s.getTxHash(iterator.Tx().Tx)
 				s.Require().Equal(txHash, actualTxHash)
 
 				iterator = iterator.Next()
@@ -300,10 +302,11 @@ func (s *IntegrationTestSuite) proposeAndCommitNextBlock() map[string]bool {
 	return proposed
 }
 
-// TestPrepareProposalExcludesExpiredTimeoutTx asserts that a tx that is valid
-// at the committed height H but expired in the next block's context is
-// admitted to the mempool and left out of the proposal for H+1, together with
-// any later tx from the same sender, so ProcessProposal accepts the proposal.
+// TestPrepareProposalExcludesExpiredTimeoutTx asserts that a tx whose timeout
+// equals the committed height H or block time is left out of the proposal for
+// H+1, together with any later tx from the same sender, so ProcessProposal
+// accepts the proposal. Since Cosmos SDK v0.55.2 the timeout ante handler
+// rejects such a tx at CheckTx, so it is rejected at insert.
 func (s *IntegrationTestSuite) TestPrepareProposalExcludesExpiredTimeoutTx() {
 	testCases := []struct {
 		name      string
@@ -341,8 +344,88 @@ func (s *IntegrationTestSuite) TestPrepareProposalExcludesExpiredTimeoutTx() {
 			ctx := s.network.GetContext()
 			excludedTxs := tc.createTxs(ctx.BlockHeight(), ctx.BlockTime())
 			validTx := s.createCosmosSendTx(s.keyring.GetKey(1), big.NewInt(1000000000))
-			s.Require().NoError(s.insertTxs(excludedTxs))
+			err := s.insertTx(excludedTxs[0])
+			s.Require().Error(err)
+			s.Require().True(errors.Is(err, sdkerrors.ErrTxTimeoutHeight) || errors.Is(err, sdkerrors.ErrTxTimeout), err.Error())
+			// With the expired tx rejected, a same-sender successor has a
+			// sequence gap and is rejected too.
+			for _, tx := range excludedTxs[1:] {
+				err := s.insertTx(tx)
+				s.Require().ErrorIs(err, sdkerrors.ErrWrongSequence)
+			}
+			s.Require().Equal(0, s.network.App.GetMempool().CountTx())
 			s.Require().NoError(s.insertTx(validTx))
+
+			proposed := s.proposeAndCommitNextBlock()
+			s.Require().Equal(map[string]bool{s.getTxHash(validTx): true}, proposed)
+		})
+	}
+}
+
+// TestPrepareProposalExcludesTimeoutTxExpiredAfterInsert asserts that a
+// timeout-bound tx admitted to the mempool before its timeout, together with a
+// later tx from the same sender, is left out of the first proposal past that
+// timeout, and that ProcessProposal accepts the proposal.
+func (s *IntegrationTestSuite) TestPrepareProposalExcludesTimeoutTxExpiredAfterInsert() {
+	testCases := []struct {
+		name string
+		// createTimeoutTx builds the timeout-bound tx from the committed
+		// height and block time.
+		createTimeoutTx func(key keyring.Key, height int64, blockTime time.Time) sdk.Tx
+		// emptyBlocks is the number of empty blocks committed after insert.
+		emptyBlocks int
+		// pooledAtProposal is the number of the two same-sender txs still in
+		// the mempool when PrepareProposal runs.
+		pooledAtProposal int
+	}{
+		{
+			// The proposal time passes the timeout with no commit in
+			// between, so both txs reach PrepareProposal.
+			name: "timeout_timestamp before the next block time",
+			createTimeoutTx: func(key keyring.Key, _ int64, blockTime time.Time) sdk.Tx {
+				return s.createCosmosSendTxWithTimeout(key, big.NewInt(1000000000), 0, blockTime.Add(500*time.Millisecond))
+			},
+			pooledAtProposal: 2,
+		},
+		{
+			// An empty block committed at the timeout height moves the chain
+			// past the timeout. The recheck after that commit evicts both txs
+			// before PrepareProposal runs.
+			name: "timeout_height reached by an empty block",
+			createTimeoutTx: func(key keyring.Key, height int64, _ time.Time) sdk.Tx {
+				return s.createCosmosSendTxWithTimeout(key, big.NewInt(1000000000), uint64(height+1), time.Time{}) //#nosec G115 -- height is positive
+			},
+			emptyBlocks:      1,
+			pooledAtProposal: 0,
+		},
+	}
+	for _, tc := range testCases {
+		s.Run(tc.name, func() {
+			s.TearDownTest()
+			s.SetupTest()
+
+			key := s.keyring.GetKey(0)
+			ctx := s.network.GetContext()
+			sequence := s.network.App.GetAccountKeeper().GetAccount(ctx, key.AccAddr).GetSequence()
+
+			timeoutTx := tc.createTimeoutTx(key, ctx.BlockHeight(), ctx.BlockTime())
+			successorTx := s.createCosmosSendTxWithNonceAndGas(key, sequence+1, big.NewInt(1000), cosmosSendGas, big.NewInt(1000000000))
+			s.Require().NoError(s.insertTx(timeoutTx))
+			s.Require().NoError(s.insertTx(successorTx))
+			s.Require().Equal(2, s.network.App.GetMempool().CountTx())
+
+			for range tc.emptyBlocks {
+				s.Require().NoError(s.network.NextBlock())
+			}
+			// A commit only schedules the recheck, so after any empty blocks
+			// wait for it to settle the pool before adding the valid tx.
+			s.Require().Eventually(func() bool {
+				return s.network.App.GetMempool().CountTx() == tc.pooledAtProposal
+			}, 5*time.Second, 10*time.Millisecond, "pool did not settle to %d txs", tc.pooledAtProposal)
+
+			validTx := s.createCosmosSendTx(s.keyring.GetKey(1), big.NewInt(1000000000))
+			s.Require().NoError(s.insertTx(validTx))
+			s.Require().Equal(tc.pooledAtProposal+1, s.network.App.GetMempool().CountTx())
 
 			proposed := s.proposeAndCommitNextBlock()
 			s.Require().Equal(map[string]bool{s.getTxHash(validTx): true}, proposed)
@@ -385,8 +468,8 @@ type zeroMsgTxPool struct {
 	removed   []sdk.Tx
 }
 
-func (p *zeroMsgTxPool) SelectBy(ctx context.Context, txs [][]byte, callback func(sdk.Tx) bool) {
-	if !callback(p.zeroMsgTx) {
+func (p *zeroMsgTxPool) SelectBy(ctx context.Context, txs [][]byte, callback func(mempool.PooledTx) bool) {
+	if !callback(mempool.NewPooledTx(p.zeroMsgTx, 0)) {
 		return
 	}
 	p.ExtMempool.SelectBy(ctx, txs, callback)
@@ -708,7 +791,7 @@ func (s *IntegrationTestSuite) TestNonceGappedEVMTransactionsWithABCIMethodCalls
 
 			// Check whether expected transactions are included and returned as pending state in mempool
 			for _, txHash := range expTxHashes {
-				actualTxHash := s.getTxHash(iterator.Tx())
+				actualTxHash := s.getTxHash(iterator.Tx().Tx)
 				s.Require().Equal(txHash, actualTxHash)
 
 				iterator = iterator.Next()
@@ -934,7 +1017,7 @@ func (s *IntegrationTestSuite) TestRechecking() {
 				// inserting this will fail with out of balance. if we have
 				// correctly discarded its writes, the insert will succeed.
 				tx := s.createCosmosSendTx(keyA, big.NewInt(1_000_000_000))
-				err := mpool.Insert(s.network.GetContext(), tx)
+				err := mpool.Insert(s.network.GetContext(), tx, mempool.InsertOption{})
 				s.Require().NoError(err, "tx should have been successfully inserted after recheck")
 			},
 		},
