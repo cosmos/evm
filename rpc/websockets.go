@@ -454,9 +454,13 @@ func (api *pubSubAPI) subscribe(wsConn *wsConn, subID rpc.ID, params []any) (con
 }
 
 func (api *pubSubAPI) subscribeNewHeads(wsConn *wsConn, subID rpc.ID) (context.CancelFunc, error) {
+	// Take the start position before returning, so an event that arrives
+	// right after the subscription ack is not skipped.
+	events := api.events.HeaderStream()
+	offset := events.LastID()
 	ctx, cancel := context.WithCancel(context.Background())
 	//nolint: errcheck
-	go api.events.HeaderStream().Subscribe(ctx, func(headers []stream.RPCHeader, _ int) error {
+	go events.SubscribeFrom(ctx, offset, func(headers []stream.RPCHeader, _ int) error {
 		for _, header := range headers {
 			// write to ws conn
 			res := &SubscriptionNotification{
@@ -592,9 +596,13 @@ func (api *pubSubAPI) subscribeLogs(wsConn *wsConn, subID rpc.ID, extra any) (co
 		}
 	}
 
+	// Take the start position before returning, so an event that arrives
+	// right after the subscription ack is not skipped.
+	events := api.events.LogStream()
+	offset := events.LastID()
 	ctx, cancel := context.WithCancel(context.Background())
 	//nolint: errcheck
-	go api.events.LogStream().Subscribe(ctx, func(txLogs []*ethtypes.Log, _ int) error {
+	go events.SubscribeFrom(ctx, offset, func(txLogs []*ethtypes.Log, _ int) error {
 		logs := rpcfilters.FilterLogs(txLogs, crit.FromBlock, crit.ToBlock, crit.Addresses, crit.Topics)
 		if len(logs) == 0 {
 			return nil
@@ -629,9 +637,13 @@ func (api *pubSubAPI) subscribeLogs(wsConn *wsConn, subID rpc.ID, extra any) (co
 }
 
 func (api *pubSubAPI) subscribePendingTransactions(wsConn *wsConn, subID rpc.ID) (context.CancelFunc, error) {
+	// Take the start position before returning, so an event that arrives
+	// right after the subscription ack is not skipped.
+	events := api.events.PendingTxStream()
+	offset := events.LastID()
 	ctx, cancel := context.WithCancel(context.Background())
 	//nolint: errcheck
-	go api.events.PendingTxStream().Subscribe(ctx, func(items []common.Hash, _ int) error {
+	go events.SubscribeFrom(ctx, offset, func(items []common.Hash, _ int) error {
 		for _, hash := range items {
 			// write to ws conn
 			res := &SubscriptionNotification{

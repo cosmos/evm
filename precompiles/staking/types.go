@@ -646,6 +646,30 @@ func NewValidatorInfoFromResponse(v stakingtypes.Validator) ValidatorInfo {
 	}
 }
 
+// NewValidatorInfoFromResponseWithCodec is like NewValidatorInfoFromResponse but
+// decodes the validator operator address with the given address codec, which is
+// required when the application uses a custom validator address type.
+func NewValidatorInfoFromResponseWithCodec(v stakingtypes.Validator, addrCdc address.Codec) ValidatorInfo {
+	operatorAddressBz, err := addrCdc.StringToBytes(v.OperatorAddress)
+	if err != nil {
+		return DefaultValidatorInfo()
+	}
+
+	return ValidatorInfo{
+		OperatorAddress:   common.BytesToAddress(operatorAddressBz).String(),
+		ConsensusPubkey:   FormatConsensusPubkey(v.ConsensusPubkey),
+		Jailed:            v.Jailed,
+		Status:            uint8(stakingtypes.BondStatus_value[v.Status.String()]), //#nosec G115 // enum will always be convertible to uint8
+		Tokens:            v.Tokens.BigInt(),
+		DelegatorShares:   v.DelegatorShares.BigInt(), // TODO: Decimal
+		Description:       NewDescriptionFromResponse(v.Description),
+		UnbondingHeight:   v.UnbondingHeight,
+		UnbondingTime:     v.UnbondingTime.UTC().Unix(),
+		Commission:        v.Commission.Rate.BigInt(),
+		MinSelfDelegation: v.MinSelfDelegation.BigInt(),
+	}
+}
+
 type ValidatorOutput struct {
 	Validator ValidatorInfo
 }
@@ -669,6 +693,22 @@ func (vo *ValidatorsOutput) FromResponse(res *stakingtypes.QueryValidatorsRespon
 	vo.Validators = make([]ValidatorInfo, len(res.Validators))
 	for i, v := range res.Validators {
 		vo.Validators[i] = NewValidatorInfoFromResponse(v)
+	}
+
+	if res.Pagination != nil {
+		vo.PageResponse.Total = res.Pagination.Total
+		vo.PageResponse.NextKey = res.Pagination.NextKey
+	}
+
+	return vo
+}
+
+// FromResponseWithCodec populates the ValidatorsOutput from a QueryValidatorsResponse,
+// decoding the validator operator addresses with the given address codec.
+func (vo *ValidatorsOutput) FromResponseWithCodec(res *stakingtypes.QueryValidatorsResponse, addrCdc address.Codec) *ValidatorsOutput {
+	vo.Validators = make([]ValidatorInfo, len(res.Validators))
+	for i, v := range res.Validators {
+		vo.Validators[i] = NewValidatorInfoFromResponseWithCodec(v, addrCdc)
 	}
 
 	if res.Pagination != nil {
