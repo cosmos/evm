@@ -35,7 +35,7 @@ func (k Keeper) GetCoinbaseAddress(ctx sdk.Context, proposerAddress sdk.ConsAddr
 		)
 	}
 
-	bz, err := sdk.ValAddressFromBech32(validator.GetOperator())
+	bz, err := k.stakingKeeper.ValidatorAddressCodec().StringToBytes(validator.GetOperator())
 	if err != nil {
 		return common.Address{}, errorsmod.Wrapf(
 			err,
