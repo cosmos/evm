@@ -12,6 +12,8 @@
 
 ### BUG FIXES
 
+- [\#1300](https://github.com/cosmos/evm/pull/1300) Include the gas used by the preceding eth txs of the block in `eth_getTransactionReceipt`'s `cumulativeGasUsed`, matching `eth_getBlockReceipts`.
+
 ## v0.8.0
 
 Follow the [migration document](docs/migrations/v0.7.x_to_v0.8.0.md) for upgrade instructions.
