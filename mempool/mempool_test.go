@@ -199,7 +199,7 @@ func TestRecheckMempool_InvalidFeeGranter(t *testing.T) {
 		// Exercise the accessor used by the fee decorator.
 		_ = tx.(sdk.FeeTx).FeeGranter()
 		return ctx, nil
-	}, nil)
+	}, encodedTxConverter{})
 	rc.Update(ctx, &types.Header{Number: big.NewInt(1), GasLimit: 100_000_000})
 	pool := mempool.NewRecheckMempool(nil, 0,
 		reserver.NewReservationTracker().NewHandle(1, reserver.WithRefCounter()), rc,

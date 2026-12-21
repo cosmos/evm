@@ -459,6 +459,31 @@ func (s *IntegrationTestSuite) TestCommittedTimeoutTxKeepsSuccessorProposable() 
 	s.Require().Equal(map[string]bool{s.getTxHash(successorTx): true}, proposed)
 }
 
+// TestPrepareProposalIncludesLowGasCosmosTxs asserts that the mempool charges
+// a cosmos tx the tx size gas the proposer charges: every tx it accepts while
+// probing for its lowest gas limit is proposed.
+func (s *IntegrationTestSuite) TestPrepareProposalIncludesLowGasCosmosTxs() {
+	s.TearDownTest()
+	s.SetupTest()
+
+	accepted := map[string]bool{}
+	// the mempool refuses lo and accepts hi; an accepted tx uses up its key
+	lo, hi, key := uint64(0), uint64(cosmosSendGas), 0
+	for hi-lo > 1 {
+		gas := (lo + hi) / 2
+		tx := s.createCosmosSendTxWithNonceAndGas(s.keyring.GetKey(key), 0, big.NewInt(1000), gas, big.NewInt(1000000000))
+		if err := s.insertTx(tx); err != nil {
+			lo = gas
+			continue
+		}
+		hi = gas
+		accepted[s.getTxHash(tx)] = true
+		key++
+	}
+
+	s.Require().Equal(accepted, s.proposeAndCommitNextBlock())
+}
+
 // zeroMsgTxPool serves a zero-message tx ahead of the app mempool's txs and
 // records the txs PrepareProposal removes before forwarding the removal to
 // the app mempool.
