@@ -12,6 +12,8 @@
 
 ### BUG FIXES
 
+- [\#1285](https://github.com/cosmos/evm/pull/1285) Resolve the `latest`, `pending` and `earliest` block tags to a concrete height in `eth_getProof` instead of failing with `proof queries at height <= 2 are not supported`.
+
 ## v0.8.0
 
 Follow the [migration document](docs/migrations/v0.7.x_to_v0.8.0.md) for upgrade instructions.
