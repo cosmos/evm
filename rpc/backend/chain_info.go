@@ -175,6 +175,17 @@ var (
 	errRequestBeyondHead = fmt.Errorf("request beyond head block")
 )
 
+// validateFeeHistoryBlockCount validates the user-supplied block count and
+// converts it to int64. The comparison must happen before the conversion:
+// a uint64 value above math.MaxInt64 becomes negative when converted to int64
+// and would otherwise bypass the cap check.
+func validateFeeHistoryBlockCount(userBlockCount math.HexOrDecimal64, maxBlockCount int32) (int64, error) {
+	if maxBlockCount < 0 || uint64(userBlockCount) > uint64(maxBlockCount) {
+		return 0, fmt.Errorf("FeeHistory user block count %d higher than %d", userBlockCount, maxBlockCount)
+	}
+	return int64(userBlockCount), nil
+}
+
 // FeeHistory returns data relevant for fee estimation based on the specified range of blocks.
 func (b *Backend) FeeHistory(
 	ctx context.Context,
@@ -221,10 +232,9 @@ func (b *Backend) FeeHistory(
 		return nil, fmt.Errorf("%w: requested %d, head %d", errRequestBeyondHead, blockEnd, blockNumber)
 	}
 
-	blocks := int64(userBlockCount)                     // #nosec G115 -- checked for int overflow already
-	maxBlockCount := int64(b.Cfg.JSONRPC.FeeHistoryCap) // #nosec G115 -- checked for int overflow already
-	if blocks > maxBlockCount {
-		return nil, fmt.Errorf("FeeHistory user block count %d higher than %d", blocks, maxBlockCount)
+	blocks, err := validateFeeHistoryBlockCount(userBlockCount, b.Cfg.JSONRPC.FeeHistoryCap)
+	if err != nil {
+		return nil, err
 	}
 
 	if blockEnd < gomath.MaxInt64 && blockEnd+1 < blocks {
