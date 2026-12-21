@@ -12,6 +12,8 @@
 
 ### BUG FIXES
 
+- [\#1321](https://github.com/cosmos/evm/pull/1321) Document the `FlushToCacheCtx` error contract and add a regression test for partial flushes.
+
 ## v0.8.0
 
 Follow the [migration document](docs/migrations/v0.7.x_to_v0.8.0.md) for upgrade instructions.
