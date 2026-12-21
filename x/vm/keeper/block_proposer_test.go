@@ -4,6 +4,8 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/mock"
 
+	evmaddress "github.com/cosmos/evm/encoding/address"
+
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 )
@@ -12,6 +14,9 @@ func (suite *KeeperTestSuite) TestGetCoinbaseAddress() {
 	proposerConsAddr := sdk.ConsAddress([]byte("proposer"))
 	valAddr := sdk.ValAddress([]byte("test_validator_addr"))
 	validatorOperator := valAddr.String()
+
+	suite.stakingKeeper.On("ValidatorAddressCodec").
+		Return(evmaddress.NewEvmCodec(sdk.GetConfig().GetBech32ValidatorAddrPrefix()))
 
 	testCases := []struct {
 		name         string
@@ -26,6 +31,19 @@ func (suite *KeeperTestSuite) TestGetCoinbaseAddress() {
 			malleate: func() {
 				validator := stakingtypes.Validator{
 					OperatorAddress: validatorOperator,
+				}
+				suite.stakingKeeper.On("GetValidatorByConsAddr", mock.Anything, proposerConsAddr).
+					Return(validator, nil).Once()
+			},
+			expectedAddr: common.BytesToAddress(valAddr.Bytes()),
+			expectedErr:  false,
+		},
+		{
+			name:         "success - validator with hex operator address",
+			proposerAddr: proposerConsAddr,
+			malleate: func() {
+				validator := stakingtypes.Validator{
+					OperatorAddress: common.BytesToAddress(valAddr.Bytes()).String(),
 				}
 				suite.stakingKeeper.On("GetValidatorByConsAddr", mock.Anything, proposerConsAddr).
 					Return(validator, nil).Once()
