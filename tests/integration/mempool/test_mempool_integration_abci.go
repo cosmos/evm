@@ -466,7 +466,6 @@ func (s *IntegrationTestSuite) TestPrepareProposalIncludesLowGasCosmosTxs() {
 	s.TearDownTest()
 	s.SetupTest()
 
-	accepted := map[string]bool{}
 	// the mempool refuses lo and accepts hi; an accepted tx uses up its key
 	lo, hi, key := uint64(0), uint64(cosmosSendGas), 0
 	for hi-lo > 1 {
@@ -477,11 +476,11 @@ func (s *IntegrationTestSuite) TestPrepareProposalIncludesLowGasCosmosTxs() {
 			continue
 		}
 		hi = gas
-		accepted[s.getTxHash(tx)] = true
 		key++
+		// one tx per block: cosmos txs executed in parallel race on the SDK
+		// global ante.FeeRecipientModule, which NewDeductFeeDecorator sets
+		s.Require().Equal(map[string]bool{s.getTxHash(tx): true}, s.proposeAndCommitNextBlock())
 	}
-
-	s.Require().Equal(accepted, s.proposeAndCommitNextBlock())
 }
 
 // zeroMsgTxPool serves a zero-message tx ahead of the app mempool's txs and
