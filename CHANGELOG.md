@@ -12,6 +12,8 @@
 
 ### BUG FIXES
 
+- [\#1317](https://github.com/cosmos/evm/pull/1317) Cap the out-of-gas charge in `HandleGasError` at the precompile's remaining gas, so an action that overruns its gas meter uses up that gas instead of charging nothing.
+
 ## v0.8.0
 
 Follow the [migration document](docs/migrations/v0.7.x_to_v0.8.0.md) for upgrade instructions.
