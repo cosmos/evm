@@ -59,21 +59,14 @@ func (r *TxRechecker) GetContext() (sdk.Context, func()) {
 	return cc, write
 }
 
-// RecheckEVM revalidates an EVM transaction against a context. It returns an updated
-// context and an error that occurred while processing. A panic in the ante
-// handler is recovered and returned as an error.
-//
-// NOTE: This function is not thread safe with itself or any other Rechecker functions.
+// RecheckEVM revalidates an EVM transaction as a Cosmos transaction, see
+// RecheckCosmos.
 func (r *TxRechecker) RecheckEVM(ctx sdk.Context, tx *ethtypes.Transaction) (sdk.Context, error) {
 	cosmosTx, err := r.txConverter.EVMTxToCosmosTx(tx)
 	if err != nil {
 		return sdk.Context{}, fmt.Errorf("converting evm tx %s to cosmos tx: %w", tx.Hash(), err)
 	}
-	txBytes, err := r.txConverter.CosmosTx(cosmosTx)
-	if err != nil {
-		return sdk.Context{}, fmt.Errorf("encoding evm tx %s as cosmos tx: %w", tx.Hash(), err)
-	}
-	return r.recheckAnte(ctx.WithTxBytes(txBytes), cosmosTx)
+	return r.RecheckCosmos(ctx, cosmosTx)
 }
 
 // RecheckCosmos revalidates a Cosmos transaction against a context. It returns
@@ -82,7 +75,11 @@ func (r *TxRechecker) RecheckEVM(ctx sdk.Context, tx *ethtypes.Transaction) (sdk
 //
 // NOTE: This function is not thread safe with itself or any other Rechecker functions.
 func (r *TxRechecker) RecheckCosmos(ctx sdk.Context, tx sdk.Tx) (sdk.Context, error) {
-	return r.recheckAnte(ctx, tx)
+	txBytes, err := r.txConverter.CosmosTx(tx)
+	if err != nil {
+		return sdk.Context{}, fmt.Errorf("encoding tx: %w", err)
+	}
+	return r.recheckAnte(ctx.WithTxBytes(txBytes), tx)
 }
 
 // recheckAnte calls the ante handler with a recover, converting panics into errors.

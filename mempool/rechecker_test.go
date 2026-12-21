@@ -16,7 +16,7 @@ func TestRecheckCosmosRecoversPanic(t *testing.T) {
 		panic("Int overflow")
 	}
 
-	rechecker := mempool.NewTxRechecker(panickingAnte, nil)
+	rechecker := mempool.NewTxRechecker(panickingAnte, encodedTxConverter{})
 
 	ctx, err := rechecker.RecheckCosmos(sdk.Context{}, nil)
 	require.Error(t, err)
@@ -32,7 +32,7 @@ type encodedTxConverter struct {
 func (c encodedTxConverter) EVMTxToCosmosTx(_ *ethtypes.Transaction) (sdk.Tx, error) { return nil, nil }
 func (c encodedTxConverter) CosmosTx(_ sdk.Tx) ([]byte, error)                       { return c.encodedTxBytes, nil }
 
-func TestRecheckEVMRunsAnteOnEncodedTx(t *testing.T) {
+func TestRecheckRunsAnteOnEncodedTx(t *testing.T) {
 	encodedTxBytes := []byte("encoded cosmos tx")
 	var anteTxBytes []byte
 	capturingAnte := func(ctx sdk.Context, _ sdk.Tx, _ bool) (sdk.Context, error) {
@@ -42,6 +42,12 @@ func TestRecheckEVMRunsAnteOnEncodedTx(t *testing.T) {
 
 	capturingRechecker := mempool.NewTxRechecker(capturingAnte, encodedTxConverter{encodedTxBytes: encodedTxBytes})
 	_, err := capturingRechecker.RecheckEVM(sdk.Context{}, ethtypes.NewTx(&ethtypes.LegacyTx{}))
+
+	require.NoError(t, err)
+	require.Equal(t, encodedTxBytes, anteTxBytes)
+
+	anteTxBytes = nil
+	_, err = capturingRechecker.RecheckCosmos(sdk.Context{}, nil)
 
 	require.NoError(t, err)
 	require.Equal(t, encodedTxBytes, anteTxBytes)
