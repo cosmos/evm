@@ -3,6 +3,7 @@ package cmd
 import (
 	"errors"
 	"os"
+	"slices"
 
 	"github.com/spf13/cast"
 	"github.com/spf13/cobra"
@@ -35,6 +36,8 @@ import (
 	"github.com/cosmos/cosmos-sdk/client/pruning"
 	"github.com/cosmos/cosmos-sdk/client/rpc"
 	"github.com/cosmos/cosmos-sdk/client/snapshot"
+	sdkhd "github.com/cosmos/cosmos-sdk/crypto/hd"
+	"github.com/cosmos/cosmos-sdk/crypto/keyring"
 	sdkserver "github.com/cosmos/cosmos-sdk/server"
 	servertypes "github.com/cosmos/cosmos-sdk/server/types"
 	simtestutil "github.com/cosmos/cosmos-sdk/testutil/sims"
@@ -84,7 +87,7 @@ func NewRootCmd() *cobra.Command {
 		WithHomeDir(config.MustGetDefaultNodeHome()).
 		WithViper(""). // In simapp, we don't use any prefix for env variables.
 		// Cosmos EVM specific setup
-		WithKeyringOptions(hd.EthSecp256k1Option()).
+		WithKeyringOptions(hd.EthSecp256k1Option(), mlDsa65KeyringOption).
 		WithLedgerHasProtobuf(true)
 
 	rootCmd := &cobra.Command{
@@ -128,6 +131,13 @@ func NewRootCmd() *cobra.Command {
 	}
 
 	return rootCmd
+}
+
+// mlDsa65KeyringOption adds the SDK's ML-DSA-65 (FIPS 204) account keys to the
+// keyring algorithms; eth_secp256k1 stays the default. Ledger devices do not
+// support ML-DSA-65, so the Ledger list is unchanged.
+func mlDsa65KeyringOption(options *keyring.Options) {
+	options.SupportedAlgos = append(slices.Clone(options.SupportedAlgos), sdkhd.MlDsa65)
 }
 
 // initCometConfig helps to override default CometBFT Config values.
