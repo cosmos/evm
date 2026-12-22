@@ -259,6 +259,9 @@ func (k Keeper) EthCall(c context.Context, req *types.EthCallRequest) (_ *types.
 	ctx := sdk.UnwrapSDKContext(c)
 	ctx, span := ctx.StartSpan(tracer, "EthCall", trace.WithAttributes(attribute.String("proposer", req.ProposerAddress.String())))
 	defer func() { evmtrace.EndSpanErr(span, err) }()
+	// Precompiles need the consensus params (x/staking checks the allowed validator key types), and the query
+	// context carries none.
+	ctx = k.SetConsensusParamsInCtx(ctx)
 
 	var overrides *rpctypes.StateOverride
 	if len(req.Overrides) > 0 {
@@ -318,6 +321,11 @@ func (k Keeper) EstimateGasInternal(c context.Context, req *types.EthCallRequest
 	ctx := sdk.UnwrapSDKContext(c)
 	ctx, span := ctx.StartSpan(tracer, "EstimateGasInternal", trace.WithAttributes(attribute.String("proposer", req.ProposerAddress.String())))
 	defer func() { evmtrace.EndSpanErr(span, err) }()
+	// The gas allowance below keeps using the caller's consensus params, so estimates do not change.
+	callerParams := ctx.ConsensusParams()
+	// Precompiles need the consensus params (x/staking checks the allowed validator key types), and the query
+	// context carries none.
+	ctx = k.SetConsensusParamsInCtx(ctx)
 
 	var overrides *rpctypes.StateOverride
 	if len(req.Overrides) > 0 {
@@ -349,9 +357,8 @@ func (k Keeper) EstimateGasInternal(c context.Context, req *types.EthCallRequest
 		hi = uint64(*args.Gas)
 	} else {
 		// Query block gas limit
-		params := ctx.ConsensusParams()
-		if params.Block != nil && params.Block.MaxGas > 0 {
-			hi = uint64(params.Block.MaxGas)
+		if callerParams.Block != nil && callerParams.Block.MaxGas > 0 {
+			hi = uint64(callerParams.Block.MaxGas)
 		} else {
 			hi = req.GasCap
 		}
@@ -569,10 +576,7 @@ func (k Keeper) TraceTx(c context.Context, req *types.QueryTraceTxRequest) (_ *t
 	ctx = ctx.WithBlockTime(req.BlockTime)
 	ctx = ctx.WithHeaderHash(common.Hex2Bytes(req.BlockHash))
 
-	// to get the base fee we only need the block max gas in the consensus params
-	ctx = ctx.WithConsensusParams(tmproto.ConsensusParams{
-		Block: &tmproto.BlockParams{MaxGas: req.BlockMaxGas},
-	})
+	ctx = k.withTraceConsensusParams(ctx, req.BlockMaxGas)
 
 	cfg, err := k.EVMConfig(ctx, GetProposerAddress(ctx, req.ProposerAddress))
 	if err != nil {
@@ -668,10 +672,7 @@ func (k Keeper) TraceBlock(c context.Context, req *types.QueryTraceBlockRequest)
 	ctx = ctx.WithBlockTime(req.BlockTime)
 	ctx = ctx.WithHeaderHash(common.Hex2Bytes(req.BlockHash))
 
-	// to get the base fee we only need the block max gas in the consensus params
-	ctx = ctx.WithConsensusParams(tmproto.ConsensusParams{
-		Block: &tmproto.BlockParams{MaxGas: req.BlockMaxGas},
-	})
+	ctx = k.withTraceConsensusParams(ctx, req.BlockMaxGas)
 
 	cfg, err := k.EVMConfig(ctx, GetProposerAddress(ctx, req.ProposerAddress))
 	if err != nil {
@@ -728,6 +729,9 @@ func (k Keeper) TraceCall(c context.Context, req *types.QueryTraceCallRequest) (
 		attribute.String("block_hash", req.BlockHash),
 	))
 	defer func() { evmtrace.EndSpanErr(span, err) }()
+	// Precompiles need the consensus params (x/staking checks the allowed validator key types), and the query
+	// context carries none.
+	ctx = k.SetConsensusParamsInCtx(ctx)
 
 	if req.TraceConfig != nil && req.TraceConfig.Limit < 0 {
 		return nil, status.Errorf(codes.InvalidArgument, "output limit cannot be negative, got %d", req.TraceConfig.Limit)
@@ -969,4 +973,18 @@ func (k Keeper) Config(ctx context.Context, _ *types.QueryConfigRequest) (*types
 func buildTraceCtx(ctx sdk.Context, gasLimit uint64) sdk.Context {
 	return evmante.BuildEvmExecutionCtx(ctx).
 		WithGasMeter(types.NewInfiniteGasMeterWithLimit(gasLimit))
+}
+
+// withTraceConsensusParams sets the chain's consensus params in ctx, with the block max gas of the traced
+// block, which the base fee calculation needs. Precompiles need the rest of the params (x/staking checks
+// the allowed validator key types), and the query context carries none.
+func (k *Keeper) withTraceConsensusParams(ctx sdk.Context, blockMaxGas int64) sdk.Context {
+	cp := k.SetConsensusParamsInCtx(ctx).ConsensusParams()
+	block := tmproto.BlockParams{}
+	if cp.Block != nil {
+		block = *cp.Block
+	}
+	block.MaxGas = blockMaxGas
+	cp.Block = &block
+	return ctx.WithConsensusParams(cp)
 }
