@@ -67,6 +67,7 @@ var (
 	flagCommitTimeout      = "commit-timeout"
 	configChanges          = "config-changes"
 	flagValidatorPowers    = "validator-powers"
+	flagConsensusKeyAlgo   = "consensus-key-algo"
 	unsafeStartValidatorFn UnsafeStartValidatorCmdCreator
 )
 
@@ -83,6 +84,7 @@ type UnsafeStartValidatorCmdCreator func(ac appCreator) *cobra.Command
 
 type initArgs struct {
 	algo              string
+	consensusKeyAlgo  string
 	chainID           string
 	keyringBackend    string
 	minGasPrices      string
@@ -118,6 +120,7 @@ func addTestnetFlagsToCmd(cmd *cobra.Command) {
 	cmd.Flags().String(flags.FlagChainID, "", "genesis file chain-id, if left blank will be randomly created")
 	cmd.Flags().String(server.FlagMinGasPrices, fmt.Sprintf("0.000006%s", sdk.DefaultBondDenom), "Minimum gas prices to accept for transactions; All fees in a tx must meet this minimum (e.g. 0.01photino,0.001stake)")
 	cmd.Flags().String(flags.FlagKeyType, string(cosmosevmhd.EthSecp256k1Type), "Key signing algorithm to generate keys for")
+	cmd.Flags().String(flagConsensusKeyAlgo, "ed25519", "Consensus key type for the validators (ed25519 | secp256k1 | ml_dsa_65; bls12_381 needs a build with BLS enabled)")
 	cmd.Flags().IntSlice(flagValidatorPowers, []int{}, "Comma-separated list of validator powers (e.g. '100,200,150'). If not specified, all validators have equal power of 100. Last value is repeated for remaining validators.")
 
 	// support old flags name for backwards compatibility
@@ -197,6 +200,7 @@ Example:
 				return err
 			}
 			args.algo, _ = cmd.Flags().GetString(flags.FlagKeyType)
+			args.consensusKeyAlgo, _ = cmd.Flags().GetString(flagConsensusKeyAlgo)
 			args.configChanges, _ = cmd.Flags().GetStringSlice(configChanges)
 
 			validatorPowers, _ := cmd.Flags().GetIntSlice(flagValidatorPowers)
@@ -409,7 +413,7 @@ func initTestnetFiles(
 			return fmt.Errorf("failed to apply config changes for node %d: %w", i, err)
 		}
 
-		nodeIDs[i], valPubKeys[i], err = genutil.InitializeNodeValidatorFiles(nodeConfig)
+		nodeIDs[i], valPubKeys[i], err = genutil.InitializeNodeValidatorFilesFromMnemonicWithKeyType(nodeConfig, "", args.consensusKeyAlgo)
 		if err != nil {
 			_ = os.RemoveAll(args.outputDir)
 			return err
@@ -507,7 +511,7 @@ func initTestnetFiles(
 		srvconfig.WriteConfigFile(filepath.Join(nodeDir, "config", "app.toml"), evmCfg)
 	}
 
-	if err := initGenFiles(clientCtx, mbm, args.chainID, genAccounts, genBalances, genFiles, args.numValidators); err != nil {
+	if err := initGenFiles(clientCtx, mbm, args.chainID, genAccounts, genBalances, genFiles, args.numValidators, args.consensusKeyAlgo); err != nil {
 		return err
 	}
 
@@ -551,6 +555,7 @@ func initGenFiles(
 	clientCtx client.Context, mbm module.BasicManager, chainID string,
 	genAccounts []authtypes.GenesisAccount, genBalances []banktypes.Balance,
 	genFiles []string, numValidators int,
+	consensusKeyAlgo string,
 ) error {
 	appGenState := mbm.DefaultGenesis(clientCtx.Codec)
 
@@ -594,6 +599,7 @@ func initGenFiles(
 		AppState:   appGenStateJSON,
 		Validators: nil,
 	}
+	genDoc.ConsensusParams = consensusParamsForKeyAlgo(consensusKeyAlgo)
 
 	// generate empty genesis files for each validator and save
 	for i := 0; i < numValidators; i++ {
@@ -789,4 +795,22 @@ func NewTestNetworkFixture() sdknetwork.TestFixture {
 			Amino:             app.LegacyAmino(),
 		},
 	}
+}
+
+// consensusParamsForKeyAlgo returns the genesis consensus params for validators
+// whose consensus keys use keyAlgo. For ed25519 (or "") it returns nil, which
+// keeps CometBFT's defaults. For any other type it returns the defaults with
+// keyAlgo added to Validator.PubKeyTypes; without that, CometBFT rejects the
+// genesis validators' keys.
+//
+// ed25519 stays allowed on purpose (unlike `init --consensus-key-algo`, which
+// allows only the chosen type): a testnet can then run mixed validator sets and
+// add or rotate to ed25519 validators later.
+func consensusParamsForKeyAlgo(keyAlgo string) *types.ConsensusParams {
+	if keyAlgo == "" || keyAlgo == types.ABCIPubKeyTypeEd25519 {
+		return nil
+	}
+	cp := types.DefaultConsensusParams()
+	cp.Validator.PubKeyTypes = append(cp.Validator.PubKeyTypes, keyAlgo)
+	return cp
 }

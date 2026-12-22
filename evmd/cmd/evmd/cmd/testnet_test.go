@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	cmttypes "github.com/cometbft/cometbft/types"
+
 	"github.com/cosmos/cosmos-sdk/x/genutil"
 	genutiltypes "github.com/cosmos/cosmos-sdk/x/genutil/types"
 )
@@ -106,4 +108,14 @@ func TestParseValidatorPowers(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestConsensusParamsForKeyAlgo(t *testing.T) {
+	require.Nil(t, consensusParamsForKeyAlgo(""))
+	require.Nil(t, consensusParamsForKeyAlgo(cmttypes.ABCIPubKeyTypeEd25519))
+
+	cp := consensusParamsForKeyAlgo(cmttypes.ABCIPubKeyTypeMlDsa65)
+	require.NotNil(t, cp)
+	require.Equal(t, []string{cmttypes.ABCIPubKeyTypeEd25519, cmttypes.ABCIPubKeyTypeMlDsa65}, cp.Validator.PubKeyTypes)
+	require.NoError(t, cp.ValidateBasic())
 }
