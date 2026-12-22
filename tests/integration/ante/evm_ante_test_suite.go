@@ -669,6 +669,7 @@ func PrepareAccountsForDelegationRewards(t *testing.T, ctx sdk.Context, app evm.
 			return sdk.Context{}, fmt.Errorf("failed to get staking params: %s", err.Error())
 		}
 		stakingParams.BondDenom = constants.ExampleAttoDenom
+		stakingParams.KeyRotationFee.Denom = constants.ExampleAttoDenom
 		stakingParams.MinCommissionRate = zeroDec
 		err = stakingKeeper.SetParams(ctx, stakingParams)
 		require.NoError(t, err)
