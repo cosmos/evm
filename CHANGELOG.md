@@ -10,6 +10,8 @@
 
 ### FEATURES
 
+- [\#1433](https://github.com/cosmos/evm/pull/1433) Add `--consensus-key-algo` to `evmd testnet init-files` to create validators with other consensus key types, such as `ml_dsa_65`.
+
 ### BUG FIXES
 
 ## v0.8.0
