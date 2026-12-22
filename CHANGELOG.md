@@ -8,7 +8,7 @@
 
 ### IMPROVEMENTS
 
-- [\#1428](https://github.com/cosmos/evm/pull/1428) Add `--consensus-key-algo` to `evmd testnet init-files` to create validators with `ed25519` (default), `secp256k1`, `bls12_381` or `ml_dsa_65` consensus keys.
+- [\#1428](https://github.com/cosmos/evm/pull/1428) Add `--consensus-key-algo` to `evmd testnet init-files` to create validators with `ed25519` (default), `secp256k1` or `ml_dsa_65` consensus keys (`bls12_381` needs a build with BLS enabled).
 
 ### FEATURES
 

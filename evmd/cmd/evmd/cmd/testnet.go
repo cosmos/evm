@@ -120,7 +120,7 @@ func addTestnetFlagsToCmd(cmd *cobra.Command) {
 	cmd.Flags().String(flags.FlagChainID, "", "genesis file chain-id, if left blank will be randomly created")
 	cmd.Flags().String(server.FlagMinGasPrices, fmt.Sprintf("0.000006%s", sdk.DefaultBondDenom), "Minimum gas prices to accept for transactions; All fees in a tx must meet this minimum (e.g. 0.01photino,0.001stake)")
 	cmd.Flags().String(flags.FlagKeyType, string(cosmosevmhd.EthSecp256k1Type), "Key signing algorithm to generate keys for")
-	cmd.Flags().String(flagConsensusKeyAlgo, "ed25519", "Consensus key type for the validators (ed25519 | secp256k1 | bls12_381 | ml_dsa_65)")
+	cmd.Flags().String(flagConsensusKeyAlgo, "ed25519", "Consensus key type for the validators (ed25519 | secp256k1 | ml_dsa_65; bls12_381 needs a build with BLS enabled)")
 	cmd.Flags().IntSlice(flagValidatorPowers, []int{}, "Comma-separated list of validator powers (e.g. '100,200,150'). If not specified, all validators have equal power of 100. Last value is repeated for remaining validators.")
 
 	// support old flags name for backwards compatibility
@@ -802,6 +802,10 @@ func NewTestNetworkFixture() sdknetwork.TestFixture {
 // keeps CometBFT's defaults. For any other type it returns the defaults with
 // keyAlgo added to Validator.PubKeyTypes; without that, CometBFT rejects the
 // genesis validators' keys.
+//
+// ed25519 stays allowed on purpose (unlike `init --consensus-key-algo`, which
+// allows only the chosen type): a testnet can then run mixed validator sets and
+// add or rotate to ed25519 validators later.
 func consensusParamsForKeyAlgo(keyAlgo string) *types.ConsensusParams {
 	if keyAlgo == "" || keyAlgo == types.ABCIPubKeyTypeEd25519 {
 		return nil
