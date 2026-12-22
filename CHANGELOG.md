@@ -12,6 +12,8 @@
 
 ### BUG FIXES
 
+- [\#1436](https://github.com/cosmos/evm/pull/1436) Run `eth_call`, `eth_estimateGas`, `debug_traceCall`, `debug_traceTransaction` and `debug_traceBlock*` with the chain's consensus params, so precompile calls that x/staking refuses (for example a validator key type the params do not allow) no longer report success.
+
 ## v0.8.0
 
 Follow the [migration document](docs/migrations/v0.7.x_to_v0.8.0.md) for upgrade instructions.
