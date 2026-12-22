@@ -2,12 +2,14 @@ package cmd
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	svrcmd "github.com/cosmos/cosmos-sdk/server/cmd"
 	"github.com/cosmos/cosmos-sdk/x/genutil"
 	genutiltypes "github.com/cosmos/cosmos-sdk/x/genutil/types"
 )
@@ -27,6 +29,53 @@ func TestSetDefaultBlockMaxGas(t *testing.T) {
 	appGenesis, err = genutiltypes.AppGenesisFromFile(genFile)
 	require.NoError(t, err)
 	require.Equal(t, int64(60_000_000), appGenesis.Consensus.Params.Block.MaxGas)
+}
+
+func TestTestnetInitFilesConsensusKeyAlgo(t *testing.T) {
+	tests := []struct {
+		name    string
+		algo    string // empty: flag not set
+		keyType string // type in priv_validator_key.json
+		pubKey  string // genesis consensus params pub_key_types
+		wantErr string
+	}{
+		{name: "default", keyType: "tendermint/PubKeyEd25519", pubKey: "ed25519"},
+		{name: "ml_dsa_65", algo: "ml_dsa_65", keyType: "cometbft/PubKeyMlDsa65", pubKey: "ml_dsa_65"},
+		{name: "unknown", algo: "bogus", wantErr: `unsupported validator consensus key type "bogus"`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "out")
+			args := []string{
+				"testnet", "init-files", "--validator-count", "2", "--keyring-backend", "test",
+				"--output-dir", dir, "--home", t.TempDir(),
+			}
+			if tt.algo != "" {
+				args = append(args, "--consensus-key-algo", tt.algo)
+			}
+			cmd := NewRootCmd()
+			cmd.SetArgs(args)
+			err := svrcmd.Execute(cmd, "", dir)
+
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				require.NoDirExists(t, dir)
+				return
+			}
+			require.NoError(t, err)
+			for _, node := range []string{"node0", "node1"} {
+				config := filepath.Join(dir, node, "evmd", "config")
+				key, err := os.ReadFile(filepath.Join(config, "priv_validator_key.json"))
+				require.NoError(t, err)
+				require.Contains(t, string(key), tt.keyType)
+				appGenesis, err := genutiltypes.AppGenesisFromFile(filepath.Join(config, "genesis.json"))
+				require.NoError(t, err)
+				require.Equal(t, []string{tt.pubKey}, appGenesis.Consensus.Params.Validator.PubKeyTypes)
+				require.Equal(t, int64(60_000_000), appGenesis.Consensus.Params.Block.MaxGas)
+			}
+		})
+	}
 }
 
 func TestParseValidatorPowers(t *testing.T) {

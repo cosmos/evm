@@ -47,6 +47,7 @@ import (
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	"github.com/cosmos/cosmos-sdk/x/genutil"
+	genutilcli "github.com/cosmos/cosmos-sdk/x/genutil/client/cli"
 	genutiltypes "github.com/cosmos/cosmos-sdk/x/genutil/types"
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 )
@@ -95,6 +96,7 @@ type initArgs struct {
 	useDocker         bool
 	configChanges     []string
 	validatorPowers   []int64
+	consensusKeyAlgo  string
 }
 
 type startArgs struct {
@@ -198,6 +200,7 @@ Example:
 			}
 			args.algo, _ = cmd.Flags().GetString(flags.FlagKeyType)
 			args.configChanges, _ = cmd.Flags().GetStringSlice(configChanges)
+			args.consensusKeyAlgo, _ = cmd.Flags().GetString(genutilcli.FlagConsensusKeyAlgo)
 
 			validatorPowers, _ := cmd.Flags().GetIntSlice(flagValidatorPowers)
 			args.validatorPowers, err = parseValidatorPowers(validatorPowers, args.numValidators)
@@ -217,6 +220,7 @@ Example:
 	cmd.Flags().String(flagStartingIPAddress, "192.168.0.1", "Starting IP address (192.168.0.1 results in persistent peers list ID0@192.168.0.1:46656, ID1@192.168.0.2:46656, ...)")
 	cmd.Flags().String(flags.FlagKeyringBackend, flags.DefaultKeyringBackend, "Select keyring's backend (os|file|test)")
 	cmd.Flags().Bool(flagsUseDocker, false, "test network via docker")
+	cmd.Flags().String(genutilcli.FlagConsensusKeyAlgo, types.ABCIPubKeyTypeEd25519, "Consensus key algorithm of the validators (e.g. ed25519, ml_dsa_65)")
 	cmd.Flags().StringSlice(configChanges, []string{}, "Config changes to apply to the node: i.e. consensus.timeout_commit=50s")
 
 	return cmd
@@ -409,7 +413,7 @@ func initTestnetFiles(
 			return fmt.Errorf("failed to apply config changes for node %d: %w", i, err)
 		}
 
-		nodeIDs[i], valPubKeys[i], err = genutil.InitializeNodeValidatorFiles(nodeConfig)
+		nodeIDs[i], valPubKeys[i], err = genutil.InitializeNodeValidatorFilesFromMnemonicWithKeyType(nodeConfig, "", args.consensusKeyAlgo)
 		if err != nil {
 			_ = os.RemoveAll(args.outputDir)
 			return err
@@ -507,7 +511,7 @@ func initTestnetFiles(
 		srvconfig.WriteConfigFile(filepath.Join(nodeDir, "config", "app.toml"), evmCfg)
 	}
 
-	if err := initGenFiles(clientCtx, mbm, args.chainID, genAccounts, genBalances, genFiles, args.numValidators); err != nil {
+	if err := initGenFiles(clientCtx, mbm, args.chainID, genAccounts, genBalances, genFiles, args.numValidators, args.consensusKeyAlgo); err != nil {
 		return err
 	}
 
@@ -550,7 +554,7 @@ func addExtraAccounts(kb keyring.Keyring, algo keyring.SignatureAlgo) ([]banktyp
 func initGenFiles(
 	clientCtx client.Context, mbm module.BasicManager, chainID string,
 	genAccounts []authtypes.GenesisAccount, genBalances []banktypes.Balance,
-	genFiles []string, numValidators int,
+	genFiles []string, numValidators int, consensusKeyAlgo string,
 ) error {
 	appGenState := mbm.DefaultGenesis(clientCtx.Codec)
 
@@ -589,10 +593,14 @@ func initGenFiles(
 		return err
 	}
 
+	consensusParams := types.DefaultConsensusParams()
+	consensusParams.Validator.PubKeyTypes = []string{consensusKeyAlgo}
+
 	genDoc := types.GenesisDoc{
-		ChainID:    chainID,
-		AppState:   appGenStateJSON,
-		Validators: nil,
+		ChainID:         chainID,
+		AppState:        appGenStateJSON,
+		ConsensusParams: consensusParams,
+		Validators:      nil,
 	}
 
 	// generate empty genesis files for each validator and save
