@@ -49,10 +49,18 @@ func (b *Backend) GetCode(ctx context.Context, address common.Address, blockNrOr
 	return res.Code, nil
 }
 
+// maxGetProofKeys is the maximum number of storage keys that can be
+// requested in a single eth_getProof call. Mirrors go-ethereum's cap.
+const maxGetProofKeys = 1024
+
 // GetProof returns an account object with proof and any storage proofs
 func (b *Backend) GetProof(ctx context.Context, address common.Address, storageKeys []string, blockNrOrHash rpctypes.BlockNumberOrHash) (result *rpctypes.AccountResult, err error) {
 	ctx, span := tracer.Start(ctx, "GetProof", trace.WithAttributes(attribute.String("address", address.String()), attribute.StringSlice("storageKeys", storageKeys), attribute.String("blockNorHash", unwrapBlockNOrHash(blockNrOrHash))))
 	defer func() { evmtrace.EndSpanErr(span, err) }()
+
+	if len(storageKeys) > maxGetProofKeys {
+		return nil, fmt.Errorf("too many storage keys requested (max %d, got %d)", maxGetProofKeys, len(storageKeys))
+	}
 
 	blockNum, err := b.BlockNumberFromComet(ctx, blockNrOrHash)
 	if err != nil {
@@ -88,6 +96,10 @@ func (b *Backend) GetProof(ctx context.Context, address common.Address, storageK
 	storageProofs := make([]rpctypes.StorageResult, len(storageKeys))
 
 	for i, key := range storageKeys {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+
 		hexKey := common.HexToHash(key)
 		valueBz, proof, err := b.QueryClient.GetProof(clientCtx, evmtypes.StoreKey, evmtypes.StateKey(address, hexKey.Bytes()))
 		if err != nil {

@@ -15,11 +15,14 @@ make test-system
 Or via manual steps
 
 ```shell
+make build-v06 build-v07
 make build
-mkdir -= ./tests/systemtests/binaries
 cp ./build/evmd ./tests/systemtests/binaries
-cp ./build/evmd ./tests/systemtests/binaries/v0.4
 ```
+
+`make build-v06` and `make build-v07` build the v0.6.0 and v0.7.5 tags into `tests/systemtests/binaries/v0.6` and
+`tests/systemtests/binaries/v0.7`. The chain upgrade tests start a chain on one of these legacy binaries and upgrade it
+to the current binary.
 
 ## Run Individual test
 
@@ -36,7 +39,7 @@ Mempool scenarios:
 | Test name | Description |
 |-----------|-------------|
 | `TestMempoolTxsOrdering` | Ordering of pending transactions across nodes |
-| `TestMempoolTxsReplacement` | Replacement behaviour for EVM transactions |
+| `TestMempoolTxsReplacement` | Replacement behavior for EVM transactions |
 | `TestMempoolTxsReplacementWithCosmosTx` | Replacement when Cosmos transactions are present |
 | `TestMempoolMixedTxsReplacementEVMAndCosmos` | Mixed Cosmos/EVM replacement coverage |
 | `TestMempoolTxRebroadcasting` | Rebroadcasting and nonce-gap handling |
@@ -60,7 +63,8 @@ Chain lifecycle:
 
 | Test name | Description |
 |-----------|-------------|
-| `TestChainUpgrade` | End-to-end upgrade handling |
+| `TestChainUpgradeFromV06` | Upgrade from the v0.6.0 binary to the current binary in one step |
+| `TestChainUpgradeFromV07` | Upgrade from the v0.7.5 binary to the current binary |
 
 > ℹ️ The shared system test suite keeps a single chain alive across multiple tests when the node arguments are identical. Running several tests back-to-back therefore re-uses the same process unless a scenario explicitly changes the node configuration.
 

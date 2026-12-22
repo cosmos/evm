@@ -8,6 +8,7 @@ import (
 	"github.com/ethereum/go-ethereum/core/vm"
 
 	cmn "github.com/cosmos/evm/precompiles/common"
+	vmstoretypes "github.com/cosmos/evm/x/vm/store/types"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
@@ -145,7 +146,18 @@ func (p *Precompile) GetTallyResult(
 		return nil, err
 	}
 
-	res, err := p.govQuerier.TallyResult(ctx, queryTallyResultReq)
+	// The SDK gov query server's TallyResult finalizes active proposals by
+	// deleting their votes after computing the tally, so this method must not
+	// run on the caller's store directly.
+	queryCtx := ctx
+	if sms, ok := ctx.MultiStore().(vmstoretypes.SnapshotMultiStore); ok {
+		snapshot := sms.Snapshot()
+		defer sms.RevertToSnapshot(snapshot)
+	} else {
+		queryCtx, _ = ctx.CacheContext()
+	}
+
+	res, err := p.govQuerier.TallyResult(queryCtx, queryTallyResultReq)
 	if err != nil {
 		return nil, err
 	}
