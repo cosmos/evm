@@ -835,3 +835,34 @@ func TestHexAddressFromBech32String(t *testing.T) {
 		})
 	}
 }
+
+func TestUint256FromBigInt(t *testing.T) {
+	t.Run("nil returns error instead of panicking", func(t *testing.T) {
+		got, err := utils.Uint256FromBigInt(nil)
+		require.Error(t, err)
+		require.Nil(t, got)
+	})
+
+	t.Run("negative returns error", func(t *testing.T) {
+		got, err := utils.Uint256FromBigInt(big.NewInt(-1))
+		require.Error(t, err)
+		require.Nil(t, got)
+	})
+
+	t.Run("zero and positive succeed", func(t *testing.T) {
+		got, err := utils.Uint256FromBigInt(big.NewInt(0))
+		require.NoError(t, err)
+		require.Equal(t, uint64(0), got.Uint64())
+
+		got, err = utils.Uint256FromBigInt(big.NewInt(42))
+		require.NoError(t, err)
+		require.Equal(t, uint64(42), got.Uint64())
+	})
+
+	t.Run("overflow returns error", func(t *testing.T) {
+		over := new(big.Int).Lsh(big.NewInt(1), 256)
+		got, err := utils.Uint256FromBigInt(over)
+		require.Error(t, err)
+		require.Nil(t, got)
+	})
+}

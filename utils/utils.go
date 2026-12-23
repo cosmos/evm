@@ -201,6 +201,9 @@ func SortSlice[T cmp.Ordered](slice []T) {
 }
 
 func Uint256FromBigInt(i *big.Int) (*uint256.Int, error) {
+	if i == nil {
+		return nil, fmt.Errorf("cannot convert nil *big.Int to uint256.Int")
+	}
 	if i.Sign() < 0 {
 		return nil, fmt.Errorf("trying to convert negative *big.Int (%d) to uint256.Int", i)
 	}
