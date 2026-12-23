@@ -912,7 +912,7 @@ func TestUnindexedCacheEvictsLowest(t *testing.T) {
 // eth_gasPrice builds the latest header, receipts included, so it must not
 // fail while the head block's txs are not indexed yet (#1358).
 func TestGasPriceUnindexedHead(t *testing.T) {
-	if evmtypes.GetEthChainConfig() == nil {
+	if evmtypes.GetChainConfig() == nil {
 		require.NoError(t, evmtypes.SetChainConfig(nil)) // the header reads the fork schedule
 	}
 	backend, _, _, _ := unindexedChain(t)
@@ -951,7 +951,7 @@ func TestEndpointsByHashUnindexed(t *testing.T) {
 	const height = int64(300)
 	setup := func(t *testing.T) (*Backend, []*evmtypes.MsgEthereumTx) {
 		t.Helper()
-		if evmtypes.GetEthChainConfig() == nil {
+		if evmtypes.GetChainConfig() == nil {
 			require.NoError(t, evmtypes.SetChainConfig(nil))
 		}
 		backend, msgs, _, _ := unindexedChain(t)
