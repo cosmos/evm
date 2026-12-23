@@ -45,6 +45,7 @@ Follow the [migration document](docs/migrations/v0.7.x_to_v0.8.0.md) for upgrade
 
 ### BUG FIXES
 
+- [\#1359](https://github.com/cosmos/evm/pull/1359) Build a block's receipts from its own results when its txs are not indexed yet, so `eth_getBlockByNumber("latest")`, `eth_getLogs` and `eth_getBlockReceipts` no longer fail with "tx not found" right after a commit; lookups by tx hash (`eth_getTransactionByHash`, `eth_getTransactionReceipt`, `debug_traceTransaction`) find such txs in the newest blocks too.
 - [\#1392](https://github.com/cosmos/evm/pull/1392) Stop websocket `eth_subscribe` subscriptions (`newHeads`, `logs`, `newPendingTransactions`) from dropping events: start each subscription when it is created rather than when its goroutine first runs, and fix a lost wake-up in `stream.ReadBlocking` that left a subscriber asleep until the next event.
 - [\#1316](https://github.com/cosmos/evm/pull/1316) Set the fee recipient module when building the ante handler so a restarted node doesn't panic on its first EVM tx before any Cosmos tx has run.
 - [\#1302](https://github.com/cosmos/evm/pull/1302) Stop leaking the `eth_feeHistory` block fetcher goroutines when more than one fetch of a batch fails.
