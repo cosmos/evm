@@ -143,6 +143,38 @@ func TestValidateTransferEventExists(t *testing.T) {
 			expectError:  "",
 		},
 		{
+			name: "topicless log before transfer event",
+			res: &types.MsgEthereumTxResponse{
+				Logs: []*types.Log{
+					{
+						// LOG0 emissions and anonymous events carry no topics;
+						// they must be skipped rather than panic the validation
+						Address: common.HexToAddress("0x1234567890abcdef").Hex(),
+						Topics:  []string{},
+					},
+					{
+						Address: common.HexToAddress("0x1234567890abcdef").Hex(),
+						Topics:  []string{logTransferSigHash.Hex()},
+					},
+				},
+			},
+			tokenAddress: common.HexToAddress("0x1234567890abcdef"),
+			expectError:  "",
+		},
+		{
+			name: "topicless log only",
+			res: &types.MsgEthereumTxResponse{
+				Logs: []*types.Log{
+					{
+						Address: common.HexToAddress("0x1234567890abcdef").Hex(),
+						Topics:  []string{},
+					},
+				},
+			},
+			tokenAddress: common.HexToAddress("0x1234567890abcdef"),
+			expectError:  "expected Transfer event",
+		},
+		{
 			name: "transfer event among others",
 			res: &types.MsgEthereumTxResponse{
 				Logs: []*types.Log{
