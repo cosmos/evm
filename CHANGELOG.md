@@ -12,6 +12,8 @@
 
 ### BUG FIXES
 
+- (state-breaking) Skip topicless logs (e.g. `LOG0` emissions or anonymous events) in the erc20 conversion `Transfer` event validation instead of panicking with an index out of range; the panic previously bricked IBC error-ack/timeout refunds permanently for affected token pairs because `attemptRefundConversion` re-panics non-out-of-gas panics. Apply the same guard to the exported `precompiles/common` `UnpackLog` helper.
+
 ## v0.8.0
 
 Follow the [migration document](docs/migrations/v0.7.x_to_v0.8.0.md) for upgrade instructions.

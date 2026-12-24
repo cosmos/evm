@@ -33,6 +33,11 @@ func validateTransferEventExists(logs []*types.Log, tokenAddress common.Address)
 	}
 	found := false
 	for _, log := range logs {
+		// topicless logs (e.g. LOG0 emissions or anonymous events) carry no
+		// event signature and can never be the Transfer event
+		if len(log.Topics) == 0 {
+			continue
+		}
 		if log.Topics[0] == logTransferSigHash.Hex() {
 			if log.Address != tokenAddress.Hex() {
 				return errors.Wrapf(

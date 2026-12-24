@@ -60,6 +60,25 @@ func (s *KeeperTestSuite) DeployContractMaliciousDelayed() (common.Address, erro
 	return addr, s.network.NextBlock()
 }
 
+func (s *KeeperTestSuite) DeployContractTopiclessLogs() (common.Address, error) {
+	topiclessLogsContract, err := testdata.LoadTopiclessLogsContract()
+	s.Require().NoError(err, "failed to load topicless logs contract")
+
+	addr, err := s.factory.DeployContract(
+		s.keyring.GetPrivKey(0),
+		evmtypes.EvmTxArgs{},
+		testutiltypes.ContractDeploymentData{
+			Contract:        topiclessLogsContract,
+			ConstructorArgs: []interface{}{big.NewInt(1000000000000000000)},
+		},
+	)
+	if err != nil {
+		return common.Address{}, err
+	}
+
+	return addr, s.network.NextBlock()
+}
+
 func (s *KeeperTestSuite) DeployContractDirectBalanceManipulation() (common.Address, error) {
 	balanceManipulationContract, err := testdata.LoadBalanceManipulationContract()
 	s.Require().NoError(err, "failed to load balance manipulation contract")

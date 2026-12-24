@@ -84,6 +84,11 @@ func MakeTopic(rule interface{}) (common.Hash, error) {
 
 // UnpackLog unpacks a retrieved log into the provided output structure.
 func UnpackLog(contractABI abi.ABI, out interface{}, event string, log ethtypes.Log) error {
+	// topicless logs (e.g. LOG0 emissions or anonymous events) carry no event
+	// signature and can never match a declared event
+	if len(log.Topics) == 0 {
+		return fmt.Errorf("event signature mismatch")
+	}
 	if log.Topics[0] != contractABI.Events[event].ID {
 		return fmt.Errorf("event signature mismatch")
 	}

@@ -112,6 +112,16 @@ func (s *KeeperTestSuite) TestConvertERC20IntoCoinsForNativeToken() {
 			false,
 		},
 		{
+			"pass - topicless logs in transfer execution",
+			10,
+			10,
+			func(common.Address) {},
+			func() {},
+			contractTopiclessLogs,
+			true,
+			false,
+		},
+		{
 			"fail - negative transfer amount",
 			10,
 			-10,
