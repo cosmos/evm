@@ -167,6 +167,12 @@ func SetupABI(
 		return nil, nil, err
 	}
 
+	// revert if value is attached to a non-payable method, matching the
+	// Ethereum ABI semantics that contracts enforce on dispatch
+	if value := contract.Value(); value != nil && value.Sign() > 0 && !method.IsPayable() {
+		return nil, nil, vm.ErrExecutionReverted
+	}
+
 	// return error if trying to write to state during a read-only call
 	if readOnly && isTransaction(method) {
 		return nil, nil, vm.ErrWriteProtection

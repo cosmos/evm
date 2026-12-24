@@ -12,6 +12,8 @@
 
 ### BUG FIXES
 
+- (state-breaking) Revert calls attaching value to non-payable stateful precompile methods in `SetupABI`, enforcing the ABI payability semantics Ethereum contracts enforce on dispatch instead of relying on blocked-account commit failure.
+
 ## v0.8.0
 
 Follow the [migration document](docs/migrations/v0.7.x_to_v0.8.0.md) for upgrade instructions.
