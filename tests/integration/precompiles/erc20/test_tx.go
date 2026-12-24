@@ -289,6 +289,33 @@ func (s *PrecompileTestSuite) TestTransferFrom() {
 			false,
 			"",
 		},
+		{
+			"pass - infinite allowance is not decremented",
+			func() []interface{} {
+				// type(uint256).max is the conventional infinite approval;
+				// canonical ERC-20 implementations never decrement it
+				maxUint256, ok := new(big.Int).SetString("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", 16)
+				s.Require().True(ok)
+
+				err := s.network.App.GetErc20Keeper().SetAllowance(ctx, s.precompile.Address(), owner.Addr, spender.Addr, maxUint256)
+				s.Require().NoError(err, "failed to set allowance")
+
+				return []interface{}{owner.Addr, toAddr, big.NewInt(100)}
+			},
+			func() {
+				toAddrBalance := s.network.App.GetBankKeeper().GetBalance(ctx, toAddr.Bytes(), tokenDenom)
+				s.Require().Equal(big.NewInt(100), toAddrBalance.Amount.BigInt(), "expected toAddr to have 100 XMPL")
+
+				maxUint256, ok := new(big.Int).SetString("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", 16)
+				s.Require().True(ok)
+
+				allowance, err := s.network.App.GetErc20Keeper().GetAllowance(ctx, s.precompile.Address(), owner.Addr, spender.Addr)
+				s.Require().NoError(err, "failed to get allowance")
+				s.Require().Equal(0, maxUint256.Cmp(allowance), "expected infinite allowance to remain unchanged, got %s", allowance)
+			},
+			false,
+			"",
+		},
 	}
 
 	for _, tc := range testcases {

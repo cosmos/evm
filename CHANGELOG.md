@@ -12,6 +12,8 @@
 
 ### BUG FIXES
 
+- (state-breaking) Treat a `type(uint256).max` allowance in the erc20 precompile `transferFrom` as an infinite approval and never decrement it, matching canonical ERC-20 implementations (OpenZeppelin, Solmate).
+
 ## v0.8.0
 
 Follow the [migration document](docs/migrations/v0.7.x_to_v0.8.0.md) for upgrade instructions.

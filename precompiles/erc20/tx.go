@@ -92,20 +92,27 @@ func (p *Precompile) transfer(
 			return nil, ConvertErrToERC20Error(err)
 		}
 
-		newAllowance = new(big.Int).Sub(prevAllowance, amount)
-		if newAllowance.Sign() < 0 {
-			return nil, ErrInsufficientAllowance
-		}
-
-		if newAllowance.Sign() == 0 {
-			// If the new allowance is 0, we need to delete it from the store.
-			err = p.erc20Keeper.DeleteAllowance(ctx, p.Address(), from, spenderAddr)
+		if prevAllowance.Cmp(abi.MaxUint256) == 0 {
+			// A type(uint256).max allowance is the conventional infinite approval:
+			// canonical ERC-20 implementations (e.g. OpenZeppelin, Solmate) never
+			// decrement it, so the allowance and its state entry stay unchanged.
+			newAllowance = new(big.Int).Set(prevAllowance)
 		} else {
-			// If the new allowance is not 0, we need to set it in the store.
-			err = p.erc20Keeper.SetAllowance(ctx, p.Address(), from, spenderAddr, newAllowance)
-		}
-		if err != nil {
-			return nil, ConvertErrToERC20Error(err)
+			newAllowance = new(big.Int).Sub(prevAllowance, amount)
+			if newAllowance.Sign() < 0 {
+				return nil, ErrInsufficientAllowance
+			}
+
+			if newAllowance.Sign() == 0 {
+				// If the new allowance is 0, we need to delete it from the store.
+				err = p.erc20Keeper.DeleteAllowance(ctx, p.Address(), from, spenderAddr)
+			} else {
+				// If the new allowance is not 0, we need to set it in the store.
+				err = p.erc20Keeper.SetAllowance(ctx, p.Address(), from, spenderAddr, newAllowance)
+			}
+			if err != nil {
+				return nil, ConvertErrToERC20Error(err)
+			}
 		}
 	}
 
