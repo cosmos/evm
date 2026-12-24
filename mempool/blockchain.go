@@ -46,6 +46,9 @@ type Blockchain struct {
 	latestCtx          sdk.Context
 	mu                 sync.RWMutex
 	coinInfo           atomic.Pointer[evmtypes.EvmCoinInfo]
+	// loadedCommit is the commit that the app loaded at startup, see
+	// Mempool.NotifyLoadedCommit. It is nil once the app has committed a new block.
+	loadedCommit atomic.Pointer[sdktypes.CommitID]
 
 	testingCommitMu sync.RWMutex
 }
@@ -91,12 +94,9 @@ func (b *Blockchain) CurrentBlock() *types.Header {
 	}
 
 	blockHeight := ctx.BlockHeight()
-	// prevent the reorg from triggering after a restart since previousHeaderHash is stored as an in-memory variable
+	// NOTE: this is empty for the first block after a restart. The txpool does
+	// not handle a parent hash mismatch as a reorg.
 	previousHeaderHash := b.getPreviousHeaderHash()
-	if blockHeight > 1 && previousHeaderHash == (common.Hash{}) {
-		return b.zeroHeader
-	}
-
 	blockTime := ctx.BlockTime().Unix()
 	gasUsed := b.feeMarketKeeper.GetBlockGasWanted(ctx)
 	appHash := common.BytesToHash(ctx.BlockHeader().AppHash)
@@ -275,12 +275,32 @@ func (b *Blockchain) GetLatestContext() (sdk.Context, error) {
 	return b.newLatestContext()
 }
 
+// loadedContext retrieves the query context for the commit that the app loaded at startup.
+func (b *Blockchain) loadedContext(commit sdktypes.CommitID) (sdk.Context, error) {
+	ctx, err := b.getCtxCallback(commit.Version, false)
+	if err != nil {
+		return sdk.Context{}, err
+	}
+
+	// StateAt expects a non-empty hash for all blocks after genesis
+	header := ctx.BlockHeader()
+	header.AppHash = commit.Hash
+	return ctx.WithBlockHeader(header), nil
+}
+
 // newLatestContext retrieves the most recent query context from the application.
 // This provides access to the current blockchain state for transaction validation and execution.
 func (b *Blockchain) newLatestContext() (sdk.Context, error) {
 	b.logger.Debug("getting latest context")
 
 	ctx, err := b.getCtxCallback(0, false)
+	if err == nil {
+		b.loadedCommit.Store(nil)
+	} else if commit := b.loadedCommit.Load(); commit != nil {
+		// After a restart, the app cannot create a context for the latest height
+		// until it has a header for it, i.e. until the first new block.
+		ctx, err = b.loadedContext(*commit)
+	}
 	if err != nil {
 		return sdk.Context{}, sdkerrors.Wrapf(err, "failed to get latest context")
 	}

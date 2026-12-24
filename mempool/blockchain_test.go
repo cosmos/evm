@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
@@ -129,4 +130,34 @@ func TestBlockchainRaceCondition(t *testing.T) {
 	stateDB, err := blockchain.StateAt(hash)
 	require.NoError(t, err)
 	require.NotNil(t, stateDB)
+}
+
+// TestNotifyNewBlockAfterRestart checks that the first block after a restart is
+// sent to the txpool with its actual header.
+func TestNotifyNewBlockAfterRestart(t *testing.T) {
+	mockVMKeeper := mocks.NewVMKeeperI(t)
+	mockFeeMarketKeeper := mocks.NewFeeMarketKeeper(t)
+	mockVMKeeper.On("GetBaseFee", mock.Anything).Return(big.NewInt(1000000000))
+	mockFeeMarketKeeper.On("GetBlockGasWanted", mock.Anything).Return(uint64(10000000))
+
+	configurator := vmtypes.NewEVMConfigurator()
+	configurator.ResetTestConfig()
+	defer configurator.ResetTestConfig()
+	require.NoError(t, vmtypes.SetChainConfig(vmtypes.DefaultChainConfig(constants.EighteenDecimalsChainID)))
+
+	const height, blockGasLimit = 5, 21000000
+	getCtxCallback := func(int64, bool) (sdk.Context, error) {
+		return createMockContext().WithBlockHeight(height), nil
+	}
+	blockchain := mempool.NewBlockchain(getCtxCallback, log.NewNopLogger(), mockVMKeeper, mockFeeMarketKeeper, blockGasLimit)
+
+	events := make(chan core.ChainHeadEvent, 1)
+	sub := blockchain.SubscribeChainHeadEvent(events)
+	defer sub.Unsubscribe()
+
+	blockchain.NotifyNewBlock()
+
+	header := (<-events).Header
+	require.Equal(t, int64(height), header.Number.Int64())
+	require.Equal(t, uint64(blockGasLimit), header.GasLimit)
 }

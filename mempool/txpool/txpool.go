@@ -116,7 +116,10 @@ func New(gasTip uint64, chain BlockChain, tracker *reserver.ReservationTracker, 
 			return nil, err
 		}
 	}
-	go pool.loop(head)
+	// Subscribe before returning, so that the pool does not miss the first event
+	newHeadCh := make(chan core.ChainHeadEvent)
+	newHeadSub := chain.SubscribeChainHeadEvent(newHeadCh)
+	go pool.loop(head, newHeadCh, newHeadSub)
 	return pool, nil
 }
 
@@ -148,15 +151,10 @@ func (p *TxPool) Close() error {
 // loop is the transaction pool's main event loop, waiting for and reacting to
 // outside blockchain events as well as for various reporting and transaction
 // eviction events.
-func (p *TxPool) loop(head *types.Header) {
+func (p *TxPool) loop(head *types.Header, newHeadCh chan core.ChainHeadEvent, newHeadSub event.Subscription) {
 	// Close the termination marker when the pool stops
 	defer close(p.term)
 
-	// Subscribe to chain head events to trigger subpool resets
-	var (
-		newHeadCh  = make(chan core.ChainHeadEvent)
-		newHeadSub = p.chain.SubscribeChainHeadEvent(newHeadCh)
-	)
 	defer newHeadSub.Unsubscribe()
 
 	// Track the previous and current head to feed to an idle reset

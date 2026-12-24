@@ -31,6 +31,7 @@ import (
 	"cosmossdk.io/math"
 
 	"github.com/cosmos/cosmos-sdk/client"
+	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 	sdkmempool "github.com/cosmos/cosmos-sdk/types/mempool"
@@ -558,6 +559,20 @@ func (m *Mempool) SetEventBus(eventBus *cmttypes.EventBus) {
 func (m *Mempool) NotifyNewBlock() {
 	m.blockchain.NotifyNewBlock()
 	m.recheckCosmosPool.TriggerRecheck(m.blockchain.CurrentBlock())
+}
+
+// NotifyLoadedCommit notifies that the app has loaded commit as its latest
+// version. An app must call it at startup, after it has loaded its state and
+// hydrated the EVM globals. Otherwise, the mempool rejects all txs after a
+// restart until the first new block.
+func (m *Mempool) NotifyLoadedCommit(commit storetypes.CommitID) {
+	// the EVM globals, which the ante handler needs, are not hydrated before
+	// height 2 (see HydrateGlobals in x/vm)
+	if commit.Version <= 1 {
+		return
+	}
+	m.blockchain.loadedCommit.Store(&commit)
+	m.NotifyNewBlock()
 }
 
 // HasEventBus returns true if the blockchain is configured to use an event bus for block notifications.
