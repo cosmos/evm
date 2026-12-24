@@ -28,7 +28,6 @@ import (
 //   - sends minted coins to the receiver
 //   - checks if coin balance increased by amount
 //   - checks if token balance decreased by amount
-//   - checks for unexpected `Approval` event in logs
 func (k Keeper) ConvertERC20IntoCoinsForNativeToken(ctx sdk.Context, stateDB *statedb.StateDB, contract common.Address, amount math.Int, receiver sdk.AccAddress, sender common.Address, commit bool, callFromPrecompile bool) (*types.MsgConvertERC20Response, error) {
 	// Validate and get token pair
 	pair, err := k.MintingEnabled(ctx, receiver, contract.Hex())

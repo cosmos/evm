@@ -12,6 +12,8 @@
 
 ### BUG FIXES
 
+- Remove the dead `validateApprovalEventDoesNotExist` helper and stale doc references to the `Approval` event check, whose call sites were deliberately dropped in the post-audit patch (#373); the balance-invariance checks are the enforced invariant.
+
 ## v0.8.0
 
 Follow the [migration document](docs/migrations/v0.7.x_to_v0.8.0.md) for upgrade instructions.
