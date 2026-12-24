@@ -12,6 +12,8 @@
 
 ### BUG FIXES
 
+- [\#1381](https://github.com/cosmos/evm/issues/1381) Accept txs after a node restart before the first new block. Apps that use the EVM mempool must call `mempool.NotifyLoadedCommit(app.LastCommitID())` after `LoadLatestVersion` and `HydrateGlobals`. EVM txs were also rejected between the first and the second new block, which is fixed without a change in the app.
+
 ## v0.8.0
 
 Follow the [migration document](docs/migrations/v0.7.x_to_v0.8.0.md) for upgrade instructions.

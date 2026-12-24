@@ -761,6 +761,11 @@ func NewExampleApp(
 
 		// set global evm variables from KV store
 		vmModule.HydrateGlobals(ctx)
+
+		// accept txs before the first new block after a restart
+		if mempool, ok := app.EVMMempool.(*evmmempool.Mempool); ok && mempool != nil {
+			mempool.NotifyLoadedCommit(app.LastCommitID())
+		}
 	}
 
 	vmrunner.SetRunner(bApp, txnrunner.NewSTMRunner(
