@@ -136,6 +136,7 @@ func (eis *EVMIndexerService) indexLoop(
 
 // blockSource is the part of the CometBFT RPC client the indexer reads.
 type blockSource interface {
+	Status(ctx context.Context) (*coretypes.ResultStatus, error)
 	Block(ctx context.Context, height *int64) (*coretypes.ResultBlock, error)
 	BlockResults(ctx context.Context, height *int64) (*coretypes.ResultBlockResults, error)
 }
@@ -144,11 +145,21 @@ type blockSource interface {
 // returns the last height it indexed. It stops at the first height it cannot
 // fetch or index and returns that error, so the caller retries the height
 // instead of skipping it: a skipped height would never be indexed, leaving its
-// transactions without receipts or lookups.
+// transactions without receipts or lookups. Only heights below the node's
+// earliest block are skipped: they are pruned, or were never stored after a
+// state sync, so no retry can succeed.
 func (eis *EVMIndexerService) indexBlocks(ctx context.Context, src blockSource, lastBlock, latestBlock int64) (int64, error) {
 	for i := lastBlock + 1; i <= latestBlock; i++ {
 		block, err := src.Block(ctx, &i)
 		if err != nil {
+			status, statusErr := src.Status(ctx)
+			if statusErr == nil && status.SyncInfo.EarliestBlockHeight > i {
+				earliest := status.SyncInfo.EarliestBlockHeight
+				eis.Logger.Warn("skipping blocks the node no longer has", "from", i, "to", earliest-1)
+				lastBlock = earliest - 1
+				i = lastBlock
+				continue
+			}
 			eis.Logger.Error("failed to fetch block", "height", i, "err", err)
 			return lastBlock, err
 		}

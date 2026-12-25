@@ -17,14 +17,20 @@ import (
 )
 
 // fakeBlockSource serves every height; fetching the block fails for heights in
-// failFetch and fetching its results fails for heights in failResults.
+// failFetch and fetching its results fails for heights in failResults. Heights
+// below earliest are pruned.
 type fakeBlockSource struct {
+	earliest    int64
 	failFetch   map[int64]bool
 	failResults map[int64]bool
 }
 
+func (f *fakeBlockSource) Status(context.Context) (*coretypes.ResultStatus, error) {
+	return &coretypes.ResultStatus{SyncInfo: coretypes.SyncInfo{EarliestBlockHeight: f.earliest}}, nil
+}
+
 func (f *fakeBlockSource) Block(_ context.Context, h *int64) (*coretypes.ResultBlock, error) {
-	if f.failFetch[*h] {
+	if *h < f.earliest || f.failFetch[*h] {
 		return nil, errors.New("block not found")
 	}
 	return &coretypes.ResultBlock{Block: &cmttypes.Block{Header: cmttypes.Header{Height: *h}}}, nil
@@ -111,6 +117,32 @@ func TestIndexBlocksStopsAtResultsFetchError(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(4), last)
 	require.Equal(t, []int64{1, 2, 3, 4}, idx.indexed)
+}
+
+// Pruned heights are skipped: before the fix the first pruned height was
+// retried forever and no later block was indexed.
+func TestIndexBlocksSkipsPrunedBlocks(t *testing.T) {
+	idx := &fakeIndexer{}
+	eis := NewEVMIndexerService(idx, nil)
+	src := &fakeBlockSource{earliest: 4}
+
+	last, err := eis.indexBlocks(context.Background(), src, 1, 6)
+	require.NoError(t, err)
+	require.Equal(t, int64(6), last)
+	require.Equal(t, []int64{4, 5, 6}, idx.indexed, "resumes at the earliest block the node has")
+
+	// every height of the pass is pruned: the next pass starts at the earliest
+	src.earliest = 10
+	last, err = eis.indexBlocks(context.Background(), src, last, 8)
+	require.NoError(t, err)
+	require.Equal(t, int64(9), last)
+
+	// a height the node should have is still retried, not skipped
+	src.failFetch = map[int64]bool{11: true}
+	last, err = eis.indexBlocks(context.Background(), src, last, 12)
+	require.Error(t, err)
+	require.Equal(t, int64(10), last)
+	require.Equal(t, []int64{4, 5, 6, 10}, idx.indexed)
 }
 
 // waitForBlock returns on a new block signal, on timeout, or when ctx is done.
