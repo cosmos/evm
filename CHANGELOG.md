@@ -12,6 +12,8 @@
 
 ### BUG FIXES
 
+- [\#1450](https://github.com/cosmos/evm/pull/1450) Skip blocks the node no longer has in the EVM JSON-RPC indexer instead of retrying them forever, so a pruned node after a restart and a state-synced node index new EVM txs.
+
 ## v0.8.0
 
 Follow the [migration document](docs/migrations/v0.7.x_to_v0.8.0.md) for upgrade instructions.
