@@ -44,15 +44,18 @@ type Precompile struct {
 	cmn.Precompile
 
 	abi.ABI
-	cdc          codec.Codec
-	clientKeeper ibcutils.ClientKeeper
+	cdc            codec.Codec
+	clientKeeper   ibcutils.ClientKeeper
+	clientV2Keeper ibcutils.ClientV2Keeper
 }
 
 // NewPrecompile creates a new Client Precompile instance as a
-// PrecompiledContract interface.
+// PrecompiledContract interface. A nil clientV2Keeper skips the relayer
+// allowlist check (the client is then permissionless).
 func NewPrecompile(
 	cdc codec.Codec,
 	clientKeeper ibcutils.ClientKeeper,
+	clientV2Keeper ibcutils.ClientV2Keeper,
 ) *Precompile {
 	return &Precompile{
 		cdc: cdc,
@@ -61,8 +64,9 @@ func NewPrecompile(
 			TransientKVGasConfig: storetypes.TransientGasConfig(),
 			ContractAddress:      common.HexToAddress(evmtypes.ICS02PrecompileAddress),
 		},
-		ABI:          ABI,
-		clientKeeper: clientKeeper,
+		ABI:            ABI,
+		clientKeeper:   clientKeeper,
+		clientV2Keeper: clientV2Keeper,
 	}
 }
 

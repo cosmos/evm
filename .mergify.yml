@@ -51,3 +51,11 @@ pull_request_rules:
       backport:
         branches:
           - release/v0.7.x
+  - name: backport patches to v0.8.x branch
+    conditions:
+      - base=main
+      - label=backport/0.8.x
+    actions:
+      backport:
+        branches:
+          - release/v0.8.x

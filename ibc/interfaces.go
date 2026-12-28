@@ -4,6 +4,7 @@ import (
 	cmtbytes "github.com/cometbft/cometbft/libs/bytes"
 
 	ibctypes "github.com/cosmos/ibc-go/v11/modules/apps/transfer/types"
+	clientv2types "github.com/cosmos/ibc-go/v11/modules/core/02-client/v2/types"
 	ibcexported "github.com/cosmos/ibc-go/v11/modules/core/exported"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -11,6 +12,14 @@ import (
 
 type TransferKeeper interface {
 	GetDenom(ctx sdk.Context, denomHash cmtbytes.HexBytes) (ibctypes.Denom, bool)
+}
+
+// ClientV2Keeper defines the subset of the ibc-go v2 client keeper needed to
+// enforce the per-client relayer allowlist (AllowedRelayers).
+type ClientV2Keeper interface {
+	// GetConfig returns the v2 client configuration for the given client ID.
+	// An empty configuration means the client is permissionless.
+	GetConfig(ctx sdk.Context, clientID string) clientv2types.Config
 }
 
 type ClientKeeper interface {

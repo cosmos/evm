@@ -19,8 +19,8 @@ import (
 // for empty bytes and for an Any with an empty type URL.
 func TestUpdateClientEmptyClientMessage(t *testing.T) {
 	cdc := codec.NewProtoCodec(codectypes.NewInterfaceRegistry())
-	// The client keeper is nil on purpose: the call must fail before reaching it.
-	p := NewPrecompile(cdc, nil)
+	// The client keepers are nil on purpose: the call must fail before reaching it.
+	p := NewPrecompile(cdc, nil, nil)
 
 	emptyTypeURL, err := (&codectypes.Any{Value: []byte{0x01, 0x02}}).Marshal()
 	require.NoError(t, err)
@@ -54,8 +54,8 @@ func TestUpdateClientEmptyClientMessage(t *testing.T) {
 // which panics.
 func TestVerifyInvalidMerklePath(t *testing.T) {
 	cdc := codec.NewProtoCodec(codectypes.NewInterfaceRegistry())
-	// The client keeper is nil on purpose: the call must fail before reaching it.
-	p := NewPrecompile(cdc, nil)
+	// The client keepers are nil on purpose: the call must fail before reaching it.
+	p := NewPrecompile(cdc, nil, nil)
 
 	proofHeight := struct {
 		RevisionNumber uint64

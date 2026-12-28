@@ -18,6 +18,7 @@ import (
 	evmtypes "github.com/cosmos/evm/x/vm/types"
 	"github.com/cosmos/gogoproto/proto"
 	clienttypes "github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
+	clientv2types "github.com/cosmos/ibc-go/v11/modules/core/02-client/v2/types"
 	commitmenttypesv2 "github.com/cosmos/ibc-go/v11/modules/core/23-commitment/types/v2"
 	ibchost "github.com/cosmos/ibc-go/v11/modules/core/24-host"
 	ibcexported "github.com/cosmos/ibc-go/v11/modules/core/exported"
@@ -26,6 +27,7 @@ import (
 	ibctesting "github.com/cosmos/ibc-go/v11/testing"
 
 	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
+	sdk "github.com/cosmos/cosmos-sdk/types"
 )
 
 type ICS02ClientTestSuite struct {
@@ -54,11 +56,13 @@ func (s *ICS02ClientTestSuite) SetupTest() {
 	s.chainAPrecompile = ics02.NewPrecompile(
 		evmAppA.AppCodec(),
 		evmAppA.IBCKeeper.ClientKeeper,
+		evmAppA.IBCKeeper.ClientV2Keeper,
 	)
 	evmAppB := s.chainB.App.(*evmd.EVMD)
 	s.chainBPrecompile = ics02.NewPrecompile(
 		evmAppA.AppCodec(),
 		evmAppB.IBCKeeper.ClientKeeper,
+		evmAppB.IBCKeeper.ClientV2Keeper,
 	)
 }
 
@@ -324,6 +328,41 @@ func (s *ICS02ClientTestSuite) TestUpdateClient() {
 
 				// modify header to be invalid
 				header.Header.Time = header.Header.Time.Add(10 * time.Second)
+
+				anyHeader, err := clienttypes.PackClientMessage(header)
+				s.Require().NoError(err)
+
+				updateBz, err := anyHeader.Marshal()
+				s.Require().NoError(err)
+
+				calldata, err = s.chainAPrecompile.Pack(ics02.UpdateClientMethod, clientID, updateBz)
+				s.Require().NoError(err)
+				// ====
+
+				expErr = true
+			},
+		},
+		{
+			name: "failure: relayer not in allowlist",
+			malleate: func() {
+				clientID := ibctesting.FirstClientID
+				// restrict the client to a relayer that is not the tx sender
+				allowedRelayer := sdk.AccAddress("allowed-relayer-address")
+				evmAppA := s.chainA.App.(*evmd.EVMD)
+				evmAppA.IBCKeeper.ClientV2Keeper.SetConfig(
+					s.chainA.GetContext(),
+					clientID,
+					clientv2types.NewConfig(allowedRelayer.String()),
+				)
+
+				// == construct update header ==
+				s.chainB.Coordinator.CommitBlock(s.chainB, s.chainA)
+				trustedHeight := evmAppA.IBCKeeper.ClientKeeper.GetClientLatestHeight(
+					s.chainA.GetContext(),
+					clientID,
+				)
+				header, err := s.pathBToA.EndpointA.Chain.IBCClientHeader(s.pathBToA.EndpointA.Chain.LatestCommittedHeader, trustedHeight)
+				s.Require().NoError(err)
 
 				anyHeader, err := clienttypes.PackClientMessage(header)
 				s.Require().NoError(err)

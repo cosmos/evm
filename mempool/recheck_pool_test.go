@@ -34,6 +34,7 @@ import (
 	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
 	"github.com/cosmos/cosmos-sdk/testutil"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 	sdkmempool "github.com/cosmos/cosmos-sdk/types/mempool"
 	signingtypes "github.com/cosmos/cosmos-sdk/types/tx/signing"
 	authsigning "github.com/cosmos/cosmos-sdk/x/auth/signing"
@@ -210,6 +211,42 @@ func TestRecheckMempool_Insert(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRecheckMempool_Insert_ReservesFeeGranter(t *testing.T) {
+	tracker := reserver.NewReservationTracker()
+	handle := tracker.NewHandle(1)
+
+	ctx := newRecheckTestContext()
+	bc := newTestBlockchain(t, ctx)
+	rc := newMockRechecker(ctx, noopAnteHandler)
+
+	mp := mempool.NewRecheckMempool(
+		nil, 0, handle, rc,
+		newTestRecheckedTxs(), newTestReapList(), bc, log.NewNopLogger(),
+	)
+
+	signer := newRecheckTestAccount(t)
+	granter := newRecheckTestAccount(t)
+
+	// A tx signed by one account but with its fee deducted from a different
+	// fee granter must reserve the granter's address too, so that an EVM pool
+	// tx from the granter cannot be admitted on the same balance.
+	require.NoError(t, mp.Insert(ctx, newRecheckTestTxWithGranter(t, signer.key, granter.address)))
+
+	otherHandle := tracker.NewHandle(2)
+	require.True(t, otherHandle.Has(signer.address), "signer should be reserved")
+	require.True(t, otherHandle.Has(granter.address), "fee granter should be reserved")
+
+	// Once the granter backs a pending tx in this pool, another pool must
+	// reject a tx from the same granter, so that the granter's balance cannot
+	// be double-counted across pools.
+	otherPool := mempool.NewRecheckMempool(
+		nil, 0, tracker.NewHandle(3), newMockRechecker(ctx, noopAnteHandler),
+		newTestRecheckedTxs(), newTestReapList(), bc, log.NewNopLogger(),
+	)
+	err := otherPool.Insert(ctx, newRecheckTestTx(t, granter.key))
+	require.ErrorIs(t, err, reserver.ErrAlreadyReserved)
 }
 
 func TestRecheckMempool_Insert_PoolCapacity(t *testing.T) {
@@ -480,6 +517,7 @@ func TestMempool_Recheck(t *testing.T) {
 		name           string
 		insertTxs      []accountTx
 		failTxs        []accountTx
+		failErrs       map[accountTx]error // error returned for a failing tx, default a generic ante error
 		expectedRemain []accountTx
 	}{
 		{
@@ -576,6 +614,62 @@ func TestMempool_Recheck(t *testing.T) {
 			},
 		},
 		{
+			name: "committed timeout tx - keeps the signer's later txs",
+			insertTxs: []accountTx{
+				{account: 0, nonce: 0},
+				{account: 0, nonce: 1},
+				{account: 0, nonce: 2},
+			},
+			failTxs: []accountTx{
+				{account: 0, nonce: 0},
+			},
+			failErrs: map[accountTx]error{
+				{account: 0, nonce: 0}: sdkerrors.ErrTxTimeoutHeight,
+			},
+			expectedRemain: []accountTx{
+				{account: 0, nonce: 1},
+				{account: 0, nonce: 2},
+			},
+		},
+		{
+			name: "committed timestamp timeout tx - keeps the signer's later txs",
+			insertTxs: []accountTx{
+				{account: 0, nonce: 0},
+				{account: 0, nonce: 1},
+			},
+			failTxs: []accountTx{
+				{account: 0, nonce: 0},
+			},
+			failErrs: map[accountTx]error{
+				{account: 0, nonce: 0}: sdkerrors.ErrTxTimeout,
+			},
+			expectedRemain: []accountTx{
+				{account: 0, nonce: 1},
+			},
+		},
+		{
+			name: "expired timeout tx never committed - later txs fail their own recheck",
+			insertTxs: []accountTx{
+				{account: 0, nonce: 0},
+				{account: 0, nonce: 1},
+				{account: 0, nonce: 2},
+				{account: 1, nonce: 0},
+			},
+			failTxs: []accountTx{
+				{account: 0, nonce: 0},
+				{account: 0, nonce: 1},
+				{account: 0, nonce: 2},
+			},
+			failErrs: map[accountTx]error{
+				{account: 0, nonce: 0}: sdkerrors.ErrTxTimeoutHeight,
+				{account: 0, nonce: 1}: sdkerrors.ErrWrongSequence,
+				{account: 0, nonce: 2}: sdkerrors.ErrWrongSequence,
+			},
+			expectedRemain: []accountTx{
+				{account: 1, nonce: 0},
+			},
+		},
+		{
 			name: "all txs fail",
 			insertTxs: []accountTx{
 				{account: 0, nonce: 0},
@@ -602,15 +696,19 @@ func TestMempool_Recheck(t *testing.T) {
 
 			for _, tx := range tc.insertTxs {
 				cosmosTx := createTestCosmosTx(t, txConfig, accounts[tx.account].key, tx.nonce)
-				require.NoError(t, mp.Insert(context.Background(), cosmosTx))
+				require.NoError(t, mp.Insert(context.Background(), cosmosTx, sdkmempool.InsertOption{}))
 			}
 
 			require.Equal(t, len(tc.insertTxs), mp.CountTx(), "should have all txs inserted")
 
-			failSet := make(map[string]bool)
+			failSet := make(map[string]error)
 			for _, fail := range tc.failTxs {
 				signerAddr := getSignerAddr(fail.account)
-				failSet[fmt.Sprintf("%x-%d", signerAddr, fail.nonce)] = true
+				failErr := tc.failErrs[fail]
+				if failErr == nil {
+					failErr = errors.New("ante check failed")
+				}
+				failSet[fmt.Sprintf("%x-%d", signerAddr, fail.nonce)] = failErr
 			}
 
 			cosmosRechecker.SetCosmosRecheck(func(ctx sdk.Context, tx sdk.Tx) (sdk.Context, error) {
@@ -619,8 +717,8 @@ func TestMempool_Recheck(t *testing.T) {
 					sigs, _ := sigTx.GetSignaturesV2()
 					if len(signers) > 0 && len(sigs) > 0 {
 						key := fmt.Sprintf("%x-%d", signers[0], sigs[0].Sequence)
-						if failSet[key] {
-							return sdk.Context{}, errors.New("ante check failed")
+						if failErr, ok := failSet[key]; ok {
+							return sdk.Context{}, failErr
 						}
 					}
 				}
@@ -1126,6 +1224,52 @@ func mustGenKey(t *testing.T) *ecdsa.PrivateKey {
 	return k
 }
 
+// A panic raised by the ante handler for a pooled tx (e.g. attacker-supplied
+// EVM code reached through an IBC timeout callback) must drop the tx instead
+// of crashing the recheck goroutine or the insert path, regardless of whether
+// the Rechecker implementation recovers panics itself.
+func TestRecheckMempool_RecheckRecoversAntePanic(t *testing.T) {
+	ctx := newRecheckTestContext()
+	tracker := reserver.NewReservationTracker()
+	handle := tracker.NewHandle(1)
+	bc := newTestBlockchain(t, ctx)
+	reapList := newTestReapList()
+
+	panicSet := make(map[sdk.Tx]bool)
+	anteHandler := func(ctx sdk.Context, tx sdk.Tx, _ bool) (sdk.Context, error) {
+		if panicSet[tx] {
+			panic("Int overflow")
+		}
+		return ctx, nil
+	}
+	rc := newMockRechecker(ctx, anteHandler)
+
+	mp := mempool.NewRecheckMempool(
+		nil, 0, handle, rc,
+		newTestRecheckedTxs(), reapList, bc, log.NewNopLogger(),
+	)
+	mp.Start(testHeader(0))
+	t.Cleanup(func() { require.NoError(t, mp.Close()) })
+
+	keep := newRecheckTestTx(t, mustGenKey(t))
+	doomed := newRecheckTestTx(t, mustGenKey(t))
+	require.NoError(t, mp.Insert(ctx, keep))
+	require.NoError(t, mp.Insert(ctx, doomed))
+
+	// a tx whose ante handler panics on insert is rejected without crashing
+	third := newRecheckTestTx(t, mustGenKey(t))
+	panicSet[third] = true
+	require.NotPanics(t, func() {
+		require.Error(t, mp.Insert(ctx, third))
+	})
+
+	// a pooled tx whose ante handler panics on recheck is dropped, and the
+	// recheck goroutine survives
+	panicSet[doomed] = true
+	require.NotPanics(t, func() { mp.TriggerRecheckSync(testHeader(1)) })
+	require.Equal(t, 1, mp.CountTx(), "panicking tx should be removed from pool")
+}
+
 func TestRecheckMempool_ReplacementDropsFromReapList(t *testing.T) {
 	ctx := newRecheckTestContext()
 	tracker := reserver.NewReservationTracker()
@@ -1164,12 +1308,20 @@ func newRecheckTestTx(t *testing.T, key *ecdsa.PrivateKey) sdk.Tx {
 	return &recheckTestTx{key: key}
 }
 
+// newRecheckTestTxWithGranter creates a minimal sdk.Tx whose fee granter is
+// granter.
+func newRecheckTestTxWithGranter(t *testing.T, key *ecdsa.PrivateKey, granter common.Address) sdk.Tx {
+	t.Helper()
+	return &recheckTestTx{key: key, feeGranter: granter.Bytes()}
+}
+
 // recheckTestTx is a minimal sdk.Tx implementation for unit testing.
 type recheckTestTx struct {
-	key      *ecdsa.PrivateKey
-	sequence uint64
-	gas      uint64
-	fee      sdk.Coins
+	key        *ecdsa.PrivateKey
+	sequence   uint64
+	gas        uint64
+	fee        sdk.Coins
+	feeGranter []byte
 }
 
 const recheckTestFeeDenom = "atest"
@@ -1203,7 +1355,7 @@ func (m *recheckTestTx) FeePayer() []byte {
 }
 
 func (m *recheckTestTx) FeeGranter() []byte {
-	return nil
+	return m.feeGranter
 }
 
 func (m *recheckTestTx) GetSigners() ([][]byte, error) {
@@ -1262,7 +1414,7 @@ func newTestRecheckedTxs() *heightsync.HeightSync[mempool.CosmosTxStore] {
 func collectIteratorTxs(iter sdkmempool.Iterator) []sdk.Tx {
 	var txs []sdk.Tx
 	for iter != nil {
-		tx := iter.Tx()
+		tx := iter.Tx().Tx
 		if tx == nil {
 			break
 		}

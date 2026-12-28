@@ -24,7 +24,7 @@ Top-level directories:
 - `x/` — Cosmos SDK modules: `vm` (EVM), `erc20`, `feemarket`, `ibc`.
 - `precompiles/` — Solidity-callable precompiles bridging into Cosmos modules
   (`bank`, `staking`, `distribution`, `gov`, `ics20`, `ics02`, `slashing`,
-  `bech32`, `p256`, `callbacks`, `werc20`, `erc20`).
+  `bech32`, `callbacks`, `werc20`, `erc20`).
 - `ante/` — Ante handlers for EVM and Cosmos transactions.
 - `mempool/` — Custom EVM-aware mempool.
 - `rpc/` — Ethereum JSON-RPC server.

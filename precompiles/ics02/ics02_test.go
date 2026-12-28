@@ -12,7 +12,7 @@ import (
 // the precompile constructor zeroed KvGasConfig, causing RequiredGas to
 // return 0 for every method regardless of calldata size.
 func TestRequiredGas(t *testing.T) {
-	p := NewPrecompile(nil, nil)
+	p := NewPrecompile(nil, nil, nil)
 	kv := storetypes.KVGasConfig()
 
 	height := struct {

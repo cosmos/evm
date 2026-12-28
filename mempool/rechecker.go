@@ -15,6 +15,7 @@ import (
 
 type TxConverter interface {
 	EVMTxToCosmosTx(tx *ethtypes.Transaction) (sdk.Tx, error)
+	CosmosTx(tx sdk.Tx) ([]byte, error)
 }
 
 // TxRechecker runs recheckFn on pending and queued txs in the pool, given an
@@ -68,7 +69,11 @@ func (r *TxRechecker) RecheckEVM(ctx sdk.Context, tx *ethtypes.Transaction) (sdk
 	if err != nil {
 		return sdk.Context{}, fmt.Errorf("converting evm tx %s to cosmos tx: %w", tx.Hash(), err)
 	}
-	return r.recheckAnte(ctx, cosmosTx)
+	txBytes, err := r.txConverter.CosmosTx(cosmosTx)
+	if err != nil {
+		return sdk.Context{}, fmt.Errorf("encoding evm tx %s as cosmos tx: %w", tx.Hash(), err)
+	}
+	return r.recheckAnte(ctx.WithTxBytes(txBytes), cosmosTx)
 }
 
 // RecheckCosmos revalidates a Cosmos transaction against a context. It returns

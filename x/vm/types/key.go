@@ -36,6 +36,7 @@ const (
 const (
 	prefixObjectBloom = iota + 1
 	prefixObjectGasUsed
+	prefixObjectAnteVerifiedSender
 )
 
 // KVStore key prefixes
@@ -49,8 +50,9 @@ var (
 
 // Object Store key prefixes
 var (
-	KeyPrefixObjectBloom   = []byte{prefixObjectBloom}
-	KeyPrefixObjectGasUsed = []byte{prefixObjectGasUsed}
+	KeyPrefixObjectBloom              = []byte{prefixObjectBloom}
+	KeyPrefixObjectGasUsed            = []byte{prefixObjectGasUsed}
+	KeyPrefixObjectAnteVerifiedSender = []byte{prefixObjectAnteVerifiedSender}
 )
 
 // AddressStoragePrefix returns a prefix to iterate over a given account storage.
@@ -68,6 +70,19 @@ func ObjectGasUsedKey(txIndex int) []byte {
 	key[0] = prefixObjectGasUsed
 	binary.BigEndian.PutUint64(key[1:], uint64(txIndex)) //nolint:gosec
 	return key[:]
+}
+
+// ObjectAnteVerifiedSenderKey returns the object store key under which the
+// sender verified by the EVM ante handler is recorded for the Ethereum tx with
+// the given hash, delivered at the given index in the block.
+func ObjectAnteVerifiedSenderKey(txIndex int, ethTxHash common.Hash) []byte {
+	var anteVerifiedSenderKey [1 + 8 + common.HashLength]byte
+
+	anteVerifiedSenderKey[0] = prefixObjectAnteVerifiedSender
+	binary.BigEndian.PutUint64(anteVerifiedSenderKey[1:], uint64(txIndex)) //nolint:gosec // G115
+	copy(anteVerifiedSenderKey[1+8:], ethTxHash.Bytes())
+
+	return anteVerifiedSenderKey[:]
 }
 
 func ObjectBloomKey(txIndex, msgIndex int) []byte {

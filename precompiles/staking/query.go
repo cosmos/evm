@@ -115,7 +115,7 @@ func (p Precompile) Validator(
 		return nil, err
 	}
 
-	validatorInfo := NewValidatorInfoFromResponse(res.Validator)
+	validatorInfo := NewValidatorInfoFromResponseWithCodec(res.Validator, p.stakingKeeper.ValidatorAddressCodec())
 
 	return method.Outputs.Pack(validatorInfo)
 }
@@ -137,7 +137,7 @@ func (p Precompile) Validators(
 		return nil, err
 	}
 
-	out := new(ValidatorsOutput).FromResponse(res)
+	out := new(ValidatorsOutput).FromResponseWithCodec(res, p.stakingKeeper.ValidatorAddressCodec())
 
 	return out.Pack(method.Outputs)
 }
