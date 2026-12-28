@@ -12,6 +12,8 @@
 
 ### BUG FIXES
 
+- [\#1367](https://github.com/cosmos/evm/pull/1367) Return an error instead of panicking when the ICS02 `verifyMembership` or `verifyNonMembership` precompile receives a merkle path with an empty or oversized key.
+
 ## v0.8.0
 
 Follow the [migration document](docs/migrations/v0.7.x_to_v0.8.0.md) for upgrade instructions.
