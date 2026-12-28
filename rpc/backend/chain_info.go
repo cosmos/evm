@@ -183,7 +183,7 @@ func validateFeeHistoryBlockCount(userBlockCount math.HexOrDecimal64, maxBlockCo
 	if maxBlockCount < 0 || uint64(userBlockCount) > uint64(maxBlockCount) {
 		return 0, fmt.Errorf("FeeHistory user block count %d higher than %d", userBlockCount, maxBlockCount)
 	}
-	return int64(userBlockCount), nil
+	return int64(userBlockCount), nil // #nosec G115 -- bounded by maxBlockCount (non-negative int32)
 }
 
 // FeeHistory returns data relevant for fee estimation based on the specified range of blocks.
