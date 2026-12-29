@@ -6,6 +6,8 @@
 
 ### API-BREAKING
 
+- [\#1320](https://github.com/cosmos/evm/pull/1320) Let the erc20 precompile transfer through any bank keeper that implements `cmn.BankKeeper`, including a `*BaseKeeper` and keepers that wrap the bank keeper, instead of reverting with `invalid keeper type`. `cmn.BankKeeper` now also requires `IsSendEnabledCoins`.
+
 ### IMPROVEMENTS
 
 ### FEATURES
