@@ -9,6 +9,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/mock"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
@@ -96,4 +97,27 @@ func (s *TestSuite) TestCreateAccessList() {
 	s.Require().NotNil(result.GasUsed)
 	s.Require().Greater(uint64(*result.GasUsed), uint64(0))
 	s.Require().Empty(result.Error)
+
+	// Contract creation with a nonce from state overrides: the created address
+	// must be excluded even though SetTxDefaults would fill the pending nonce.
+	created := crypto.CreateAddress(from, 7)
+	createdCode := "0x73" + common.Bytes2Hex(created.Bytes()) + "3100"
+	data := hexutil.Bytes(common.FromHex(createdCode))
+	createOverrides, err := json.Marshal(map[string]map[string]string{
+		from.Hex(): {"nonce": "0x7"},
+	})
+	s.Require().NoError(err)
+
+	createResult, err := s.backend.CreateAccessList(s.Ctx(), evmtypes.TransactionArgs{
+		From:                 &from,
+		Data:                 &data,
+		Gas:                  &gas,
+		MaxFeePerGas:         maxFeePerGas,
+		MaxPriorityFeePerGas: maxPriorityFeePerGas,
+	}, rpctypes.BlockNumberOrHash{BlockNumber: &blockNum}, (*json.RawMessage)(&createOverrides))
+	s.Require().NoError(err)
+	s.Require().NotNil(createResult)
+	s.Require().NotNil(createResult.AccessList)
+	s.Require().Empty(*createResult.AccessList)
+	s.Require().Empty(createResult.Error)
 }

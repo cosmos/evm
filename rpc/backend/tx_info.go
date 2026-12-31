@@ -457,6 +457,19 @@ func (b *Backend) createAccessList(
 		defer cancel()
 	}
 
+	// SetTxDefaults fills a missing nonce from the pending account. A nonce
+	// supplied by a state override must take precedence, as in geth, otherwise
+	// the created contract address would be derived from the wrong nonce.
+	if args.Nonce == nil && overrides != nil {
+		var stateOverride rpctypes.StateOverride
+		if err := json.Unmarshal(*overrides, &stateOverride); err == nil {
+			if account, ok := stateOverride[args.GetFrom()]; ok && account.Nonce != nil {
+				nonce := *account.Nonce
+				args.Nonce = &nonce
+			}
+		}
+	}
+
 	args, err := b.SetTxDefaults(ctx, args)
 	if err != nil {
 		b.Logger.Error("failed to set tx defaults", "error", err)
@@ -599,7 +612,12 @@ func accessListEqual(a, b ethtypes.AccessList) bool {
 		if !ok || len(slots) != len(entry.StorageKeys) {
 			return false
 		}
+		entrySlots := make(map[common.Hash]struct{}, len(entry.StorageKeys))
 		for _, key := range entry.StorageKeys {
+			if _, ok := entrySlots[key]; ok {
+				return false
+			}
+			entrySlots[key] = struct{}{}
 			if _, ok := slots[key]; !ok {
 				return false
 			}

@@ -501,6 +501,11 @@ func TestAccessListEqual(t *testing.T) {
 		ethtypes.AccessList{{Address: addrA, StorageKeys: []common.Hash{slot}}},
 		ethtypes.AccessList{{Address: addrA, StorageKeys: []common.Hash{slot, slot}}},
 	))
+	slot2 := common.HexToHash("0x02")
+	require.False(t, accessListEqual(
+		ethtypes.AccessList{{Address: addrA, StorageKeys: []common.Hash{slot, slot2}}},
+		ethtypes.AccessList{{Address: addrA, StorageKeys: []common.Hash{slot, slot}}},
+	))
 }
 
 func TestReceiptsFromCometBlock(t *testing.T) {
