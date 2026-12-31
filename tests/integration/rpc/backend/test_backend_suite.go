@@ -39,6 +39,7 @@ type TestSuite struct {
 
 	create  network.CreateEvmApp
 	options []network.ConfigOption
+	network network.Network
 	backend *rpcbackend.Backend
 	from    common.Address
 	acc     sdk.AccAddress
@@ -83,6 +84,7 @@ func (s *TestSuite) SetupTest() {
 	s.Require().NoError(err)
 
 	nw := network.New(s.create, s.options...)
+	s.network = nw
 	encodingConfig := nw.GetEncodingConfig()
 	clientCtx := client.Context{}.
 		WithChainID(ChainID.ChainID).

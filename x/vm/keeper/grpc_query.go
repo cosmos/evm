@@ -13,6 +13,7 @@ import (
 	"github.com/ethereum/go-ethereum/core"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/core/vm"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/eth/tracers"
 	"github.com/ethereum/go-ethereum/eth/tracers/logger"
 	ethparams "github.com/ethereum/go-ethereum/params"
@@ -260,31 +261,9 @@ func (k Keeper) EthCall(c context.Context, req *types.EthCallRequest) (_ *types.
 	ctx, span := ctx.StartSpan(tracer, "EthCall", trace.WithAttributes(attribute.String("proposer", req.ProposerAddress.String())))
 	defer func() { evmtrace.EndSpanErr(span, err) }()
 
-	var overrides *rpctypes.StateOverride
-	if len(req.Overrides) > 0 {
-		overrides = new(rpctypes.StateOverride)
-		if err := json.Unmarshal(req.Overrides, overrides); err != nil {
-			return nil, status.Error(codes.InvalidArgument, fmt.Sprintf("invalid state overrides format: %s", err.Error()))
-		}
-	}
-
-	var args types.TransactionArgs
-	err = json.Unmarshal(req.Args, &args)
+	cfg, overrides, args, err := k.decodeEthCallRequest(ctx, req)
 	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, err.Error())
-	}
-
-	cfg, err := k.EVMConfig(ctx, GetProposerAddress(ctx, req.ProposerAddress))
-	if err != nil {
-		return nil, status.Error(codes.Internal, err.Error())
-	}
-
-	// ApplyMessageWithConfig expect correct nonce set in msg
-	nonce := k.GetNonce(ctx, args.GetFrom())
-	args.Nonce = (*hexutil.Uint64)(&nonce)
-
-	if err := args.CallDefaults(req.GasCap, cfg.BaseFee, types.GetEthChainConfig().ChainID); err != nil {
-		return nil, status.Error(codes.InvalidArgument, err.Error())
+		return nil, err
 	}
 
 	msg := args.ToMessage(cfg.BaseFee, false, false)
@@ -298,6 +277,124 @@ func (k Keeper) EthCall(c context.Context, req *types.EthCallRequest) (_ *types.
 	}
 
 	return res, nil
+}
+
+// decodeEthCallRequest decodes the transaction arguments and state overrides
+// of an eth_call-like query and fills the default call arguments.
+func (k Keeper) decodeEthCallRequest(ctx sdk.Context, req *types.EthCallRequest) (*statedb.EVMConfig, *rpctypes.StateOverride, *types.TransactionArgs, error) {
+	var overrides *rpctypes.StateOverride
+	if len(req.Overrides) > 0 {
+		overrides = new(rpctypes.StateOverride)
+		if err := json.Unmarshal(req.Overrides, overrides); err != nil {
+			return nil, nil, nil, status.Error(codes.InvalidArgument, fmt.Sprintf("invalid state overrides format: %s", err.Error()))
+		}
+	}
+
+	var args types.TransactionArgs
+	if err := json.Unmarshal(req.Args, &args); err != nil {
+		return nil, nil, nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+
+	cfg, err := k.EVMConfig(ctx, GetProposerAddress(ctx, req.ProposerAddress))
+	if err != nil {
+		return nil, nil, nil, status.Error(codes.Internal, err.Error())
+	}
+
+	// ApplyMessageWithConfig expect correct nonce set in msg
+	nonce := k.GetNonce(ctx, args.GetFrom())
+	args.Nonce = (*hexutil.Uint64)(&nonce)
+
+	if err := args.CallDefaults(req.GasCap, cfg.BaseFee, types.GetEthChainConfig().ChainID); err != nil {
+		return nil, nil, nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+
+	return cfg, overrides, &args, nil
+}
+
+// CreateAccessList implements eth_createAccessList rpc api.
+func (k Keeper) CreateAccessList(c context.Context, req *types.EthCallRequest) (_ *types.CreateAccessListResponse, err error) {
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "empty request")
+	}
+
+	ctx := sdk.UnwrapSDKContext(c)
+	ctx, span := ctx.StartSpan(tracer, "CreateAccessList", trace.WithAttributes(attribute.String("proposer", req.ProposerAddress.String())))
+	defer func() { evmtrace.EndSpanErr(span, err) }()
+
+	cfg, overrides, args, err := k.decodeEthCallRequest(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+
+	msg := args.ToMessage(cfg.BaseFee, false, false)
+	excluded, err := accessListExcludedAddresses(ctx, *msg)
+	if err != nil {
+		return nil, err
+	}
+
+	txConfig := statedb.NewEmptyTxConfig()
+	accessListTracer := logger.NewAccessListTracer(msg.AccessList, excluded)
+	stateDB := statedb.New(ctx, &k, txConfig)
+	res, err := k.ApplyMessageWithConfig(ctx, stateDB, *msg, accessListTracer.Hooks(), false, false, cfg, txConfig, false, overrides)
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+
+	touched := accessListTracer.AccessList()
+	accessList := make([]types.AccessTuple, 0, len(touched))
+	for _, entry := range touched {
+		storageKeys := make([]string, 0, len(entry.StorageKeys))
+		for _, key := range entry.StorageKeys {
+			storageKeys = append(storageKeys, key.Hex())
+		}
+		accessList = append(accessList, types.AccessTuple{
+			Address:     entry.Address.Hex(),
+			StorageKeys: storageKeys,
+		})
+	}
+
+	return &types.CreateAccessListResponse{
+		AccessList: accessList,
+		GasUsed:    res.GasUsed,
+		VmError:    res.VmError,
+	}, nil
+}
+
+// accessListExcludedAddresses returns the addresses that eth_createAccessList
+// must not include in the returned access list: the sender, the target (or the
+// created contract address), the active precompiles and the EIP-7702
+// authorities of valid authorizations.
+func accessListExcludedAddresses(ctx sdk.Context, msg core.Message) (map[common.Address]struct{}, error) {
+	chainConfig := types.GetEthChainConfig()
+	excluded := make(map[common.Address]struct{}, 4)
+	excluded[msg.From] = struct{}{}
+	if msg.To != nil {
+		excluded[*msg.To] = struct{}{}
+	} else {
+		excluded[crypto.CreateAddress(msg.From, msg.Nonce)] = struct{}{}
+	}
+
+	rules := chainConfig.Rules(big.NewInt(ctx.BlockHeight()), true, uint64(ctx.BlockTime().Unix())) // #nosec G115 -- block time fits in uint64
+	for _, addr := range vm.ActivePrecompiles(rules) {
+		excluded[addr] = struct{}{}
+	}
+
+	maxAuthorizations := msg.GasLimit / ethparams.CallNewAccountGas
+	if uint64(len(msg.SetCodeAuthorizations)) > maxAuthorizations {
+		return nil, status.Error(codes.InvalidArgument, "insufficient gas to process all authorizations")
+	}
+	for _, auth := range msg.SetCodeAuthorizations {
+		nonceOverflow := auth.Nonce+1 < auth.Nonce
+		invalidChainID := !auth.ChainID.IsZero() && auth.ChainID.CmpBig(chainConfig.ChainID) != 0
+		if nonceOverflow || invalidChainID {
+			continue
+		}
+		if authority, err := auth.Authority(); err == nil {
+			excluded[authority] = struct{}{}
+		}
+	}
+
+	return excluded, nil
 }
 
 // EstimateGas implements eth_estimateGas rpc api.

@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"math/big"
 	"path/filepath"
 	"testing"
@@ -13,6 +14,8 @@ import (
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
 	protov2 "google.golang.org/protobuf/proto"
 
 	abcitypes "github.com/cometbft/cometbft/abci/types"
@@ -34,6 +37,7 @@ import (
 	"github.com/cosmos/cosmos-sdk/crypto/keyring"
 	"github.com/cosmos/cosmos-sdk/server"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	grpctypes "github.com/cosmos/cosmos-sdk/types/grpc"
 )
 
 func setupMockBackend(t *testing.T) *Backend {
@@ -116,291 +120,88 @@ func setupMockBackend(t *testing.T) *Backend {
 func TestCreateAccessList(t *testing.T) {
 	from := common.HexToAddress("0x1234567890abcdef1234567890abcdef12345678")
 	to := common.HexToAddress("0xabcdefabcdefabcdefabcdefabcdefabcdefabcdef")
-	overrides := json.RawMessage(`{
-        "` + to.Hex() + `": {
-            "balance": "0x1000000000000000000",
-            "nonce": "0x1",
-            "code": "0x608060405234801561001057600080fd5b50600436106100365760003560e01c8063c6888fa11461003b578063c8e7ca2e14610057575b600080fd5b610055600480360381019061005091906100a3565b610075565b005b61005f61007f565b60405161006c91906100e1565b60405180910390f35b8060008190555050565b60008054905090565b600080fd5b6000819050919050565b61009d8161008a565b81146100a857600080fd5b50565b6000813590506100ba81610094565b92915050565b6000602082840312156100d6576100d5610085565b5b60006100e4848285016100ab565b91505092915050565b6100f68161008a565b82525050565b600060208201905061011160008301846100ed565b9291505056fea2646970667358221220c7d2d7c0b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b264736f6c634300080a0033",
-            "storage": {
-                "0x0000000000000000000000000000000000000000000000000000000000000000": "0x123"
-            }
-        }
-    }`)
-	invalidOverrides := json.RawMessage(`{"invalid": json}`)
-	emptyOverrides := json.RawMessage(`{}`)
+	touched := common.HexToAddress("0x1111111111111111111111111111111111111111")
+	slot := common.HexToHash("0x01")
+	gas := hexutil.Uint64(100_000)
+	gasPrice := (*hexutil.Big)(big.NewInt(20_000_000_000))
+	nonce := hexutil.Uint64(1)
+	overrides := json.RawMessage(`{"` + to.Hex() + `": {"balance": "0x1"}}`)
+	inputList := ethtypes.AccessList{{Address: touched, StorageKeys: []common.Hash{slot}}}
+
 	testCases := []struct {
-		name          string
-		malleate      func() (evmtypes.TransactionArgs, rpctypes.BlockNumberOrHash)
-		overrides     *json.RawMessage
-		expectError   bool
-		errorContains string
-		expectGasUsed bool
-		expectAccList bool
+		name        string
+		args        evmtypes.TransactionArgs
+		overrides   *json.RawMessage
+		wantList    ethtypes.AccessList
+		queryCalls  int
+		wantOverrid []byte
 	}{
 		{
 			name: "success - basic transaction",
-			malleate: func() (evmtypes.TransactionArgs, rpctypes.BlockNumberOrHash) {
-				gas := hexutil.Uint64(21000)
-				value := (*hexutil.Big)(big.NewInt(1000))
-				gasPrice := (*hexutil.Big)(big.NewInt(20000000000))
-
-				args := evmtypes.TransactionArgs{
-					From:     &from,
-					To:       &to,
-					Gas:      &gas,
-					Value:    value,
-					GasPrice: gasPrice,
-				}
-
-				blockNum := rpctypes.EthLatestBlockNumber
-				blockNumOrHash := rpctypes.BlockNumberOrHash{
-					BlockNumber: &blockNum,
-				}
-
-				return args, blockNumOrHash
+			args: evmtypes.TransactionArgs{
+				From:     &from,
+				To:       &to,
+				Gas:      &gas,
+				GasPrice: gasPrice,
+				Nonce:    &nonce,
 			},
-			expectError:   false,
-			expectGasUsed: true,
-			expectAccList: true,
+			wantList:   ethtypes.AccessList{{Address: touched, StorageKeys: []common.Hash{}}},
+			queryCalls: 2,
 		},
 		{
-			name: "success - transaction with data",
-			malleate: func() (evmtypes.TransactionArgs, rpctypes.BlockNumberOrHash) {
-				gas := hexutil.Uint64(100000)
-				gasPrice := (*hexutil.Big)(big.NewInt(20000000000))
-				data := hexutil.Bytes("0xa9059cbb")
-
-				args := evmtypes.TransactionArgs{
-					From:     &from,
-					To:       &to,
-					Gas:      &gas,
-					GasPrice: gasPrice,
-					Data:     &data,
-				}
-
-				blockNum := rpctypes.EthLatestBlockNumber
-				blockNumOrHash := rpctypes.BlockNumberOrHash{
-					BlockNumber: &blockNum,
-				}
-
-				return args, blockNumOrHash
+			name: "success - existing access list converges immediately",
+			args: evmtypes.TransactionArgs{
+				From:       &from,
+				To:         &to,
+				Gas:        &gas,
+				GasPrice:   gasPrice,
+				Nonce:      &nonce,
+				AccessList: &inputList,
 			},
-			expectError:   false,
-			expectGasUsed: true,
-			expectAccList: true,
+			wantList:   inputList,
+			queryCalls: 1,
 		},
 		{
-			name: "success - transaction with existing access list",
-			malleate: func() (evmtypes.TransactionArgs, rpctypes.BlockNumberOrHash) {
-				gas := hexutil.Uint64(100000)
-				gasPrice := (*hexutil.Big)(big.NewInt(20000000000))
-				accessList := ethtypes.AccessList{
-					{
-						Address: common.HexToAddress("0x1111111111111111111111111111111111111111"),
-						StorageKeys: []common.Hash{
-							common.HexToHash("0x0000000000000000000000000000000000000000000000000000000000000001"),
-						},
-					},
-				}
-
-				args := evmtypes.TransactionArgs{
-					From:       &from,
-					To:         &to,
-					Gas:        &gas,
-					GasPrice:   gasPrice,
-					AccessList: &accessList,
-				}
-
-				blockNum := rpctypes.EthLatestBlockNumber
-				blockNumOrHash := rpctypes.BlockNumberOrHash{
-					BlockNumber: &blockNum,
-				}
-
-				return args, blockNumOrHash
+			name: "success - state overrides are forwarded",
+			args: evmtypes.TransactionArgs{
+				From:     &from,
+				To:       &to,
+				Gas:      &gas,
+				GasPrice: gasPrice,
+				Nonce:    &nonce,
 			},
-			expectError:   false,
-			expectGasUsed: true,
-			expectAccList: true,
-		},
-		{
-			name: "success - transaction with specific block hash",
-			malleate: func() (evmtypes.TransactionArgs, rpctypes.BlockNumberOrHash) {
-				gas := hexutil.Uint64(21000)
-				gasPrice := (*hexutil.Big)(big.NewInt(20000000000))
-
-				args := evmtypes.TransactionArgs{
-					From:     &from,
-					To:       &to,
-					Gas:      &gas,
-					GasPrice: gasPrice,
-				}
-
-				blockHash := common.HexToHash("0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef12")
-				blockNumOrHash := rpctypes.BlockNumberOrHash{
-					BlockHash: &blockHash,
-				}
-
-				return args, blockNumOrHash
-			},
-			expectError:   false,
-			expectGasUsed: true,
-			expectAccList: true,
-		},
-		{
-			name: "error - missing from address",
-			malleate: func() (evmtypes.TransactionArgs, rpctypes.BlockNumberOrHash) {
-				gas := hexutil.Uint64(21000)
-				gasPrice := (*hexutil.Big)(big.NewInt(20000000000))
-				args := evmtypes.TransactionArgs{
-					To:       &to,
-					Gas:      &gas,
-					GasPrice: gasPrice,
-				}
-
-				blockNum := rpctypes.EthLatestBlockNumber
-				blockNumOrHash := rpctypes.BlockNumberOrHash{
-					BlockNumber: &blockNum,
-				}
-
-				return args, blockNumOrHash
-			},
-			expectError:   true,
-			expectGasUsed: false,
-			expectAccList: false,
-		},
-		{
-			name: "error - invalid gas limit",
-			malleate: func() (evmtypes.TransactionArgs, rpctypes.BlockNumberOrHash) {
-				gas := hexutil.Uint64(0)
-				gasPrice := (*hexutil.Big)(big.NewInt(20000000000))
-
-				args := evmtypes.TransactionArgs{
-					From:     &from,
-					To:       &to,
-					Gas:      &gas,
-					GasPrice: gasPrice,
-				}
-
-				blockNum := rpctypes.EthLatestBlockNumber
-				blockNumOrHash := rpctypes.BlockNumberOrHash{
-					BlockNumber: &blockNum,
-				}
-
-				return args, blockNumOrHash
-			},
-			expectError:   true,
-			expectGasUsed: false,
-			expectAccList: false,
-		},
-		{
-			name: "pass - With state overrides",
-			malleate: func() (evmtypes.TransactionArgs, rpctypes.BlockNumberOrHash) {
-				gas := hexutil.Uint64(21000)
-				gasPrice := (*hexutil.Big)(big.NewInt(20000000000))
-				args := evmtypes.TransactionArgs{
-					From:     &from,
-					To:       &to,
-					Gas:      &gas,
-					GasPrice: gasPrice,
-				}
-				blockNum := rpctypes.EthLatestBlockNumber
-				blockNumOrHash := rpctypes.BlockNumberOrHash{
-					BlockNumber: &blockNum,
-				}
-				return args, blockNumOrHash
-			},
-			overrides:     &overrides,
-			expectError:   false,
-			expectGasUsed: true,
-			expectAccList: true,
-		},
-		{
-			name: "fail - Invalid state overrides JSON",
-			malleate: func() (evmtypes.TransactionArgs, rpctypes.BlockNumberOrHash) {
-				gas := hexutil.Uint64(21000)
-				gasPrice := (*hexutil.Big)(big.NewInt(20000000000))
-				args := evmtypes.TransactionArgs{
-					From:     &from,
-					To:       &to,
-					Gas:      &gas,
-					GasPrice: gasPrice,
-				}
-				blockNum := rpctypes.EthLatestBlockNumber
-				blockNumOrHash := rpctypes.BlockNumberOrHash{
-					BlockNumber: &blockNum,
-				}
-
-				return args, blockNumOrHash
-			},
-			overrides:     &invalidOverrides,
-			expectError:   true,
-			expectGasUsed: false,
-			expectAccList: false,
-		},
-		{
-			name: "pass - Empty state overrides",
-			malleate: func() (evmtypes.TransactionArgs, rpctypes.BlockNumberOrHash) {
-				gas := hexutil.Uint64(21000)
-				gasPrice := (*hexutil.Big)(big.NewInt(20000000000))
-				args := evmtypes.TransactionArgs{
-					From:     &from,
-					To:       &to,
-					Gas:      &gas,
-					GasPrice: gasPrice,
-				}
-				blockNum := rpctypes.EthLatestBlockNumber
-				blockNumOrHash := rpctypes.BlockNumberOrHash{
-					BlockNumber: &blockNum,
-				}
-
-				return args, blockNumOrHash
-			},
-			overrides:     &emptyOverrides,
-			expectError:   false,
-			expectGasUsed: true,
-			expectAccList: true,
+			overrides:   &overrides,
+			wantList:    ethtypes.AccessList{},
+			queryCalls:  1,
+			wantOverrid: overrides,
 		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			backend := setupMockBackend(t)
+			backend, queryClient := newAccessListBackend(t)
+			queryClient.On("CreateAccessList", mock.Anything, mock.Anything, mock.Anything).Return(&evmtypes.CreateAccessListResponse{
+				AccessList: toProtoAccessList(tc.wantList),
+				GasUsed:    21000,
+			}, nil).Times(tc.queryCalls)
 
-			args, blockNumOrHash := tc.malleate()
-
-			require.True(t, blockNumOrHash.BlockNumber != nil || blockNumOrHash.BlockHash != nil,
-				"BlockNumberOrHash should have either BlockNumber or BlockHash set")
-
-			if !tc.expectError || tc.name != "error - missing from address" {
-				require.NotEqual(t, common.Address{}, args.GetFrom(), "From address should not be zero")
-			}
-
-			result, err := backend.CreateAccessList(rpctypes.NewContextWithHeight(1), args, blockNumOrHash, tc.overrides)
-
-			if tc.expectError {
-				require.Error(t, err)
-				require.Nil(t, result)
-				if tc.errorContains != "" {
-					require.Contains(t, err.Error(), tc.errorContains)
-				}
-				return
-			}
-
-			if err != nil {
-				t.Logf("Expected success case failed due to incomplete mocking: %v", err)
-				return
-			}
-
+			blockNum := rpctypes.BlockNumber(1)
+			result, err := backend.CreateAccessList(context.Background(), tc.args, rpctypes.BlockNumberOrHash{BlockNumber: &blockNum}, tc.overrides)
 			require.NoError(t, err)
 			require.NotNil(t, result)
+			require.Equal(t, tc.wantList, *result.AccessList)
+			require.Equal(t, hexutil.Uint64(21000), *result.GasUsed)
+			require.Empty(t, result.Error)
 
-			if tc.expectGasUsed {
-				require.NotNil(t, result.GasUsed)
-				require.Greater(t, uint64(*result.GasUsed), uint64(0))
+			var requests []*evmtypes.EthCallRequest
+			for _, call := range queryClient.Calls {
+				if call.Method == "CreateAccessList" {
+					requests = append(requests, call.Arguments.Get(1).(*evmtypes.EthCallRequest))
+				}
 			}
-
-			if tc.expectAccList {
-				require.NotNil(t, result.AccessList)
+			require.Len(t, requests, tc.queryCalls)
+			for _, req := range requests {
+				require.Equal(t, tc.wantOverrid, req.Overrides)
 			}
 		})
 	}
@@ -467,6 +268,225 @@ func (m *MockIndexer) GetByTxHash(hash common.Hash) (*servertypes.TxResult, erro
 
 func (m *MockIndexer) GetByBlockAndIndex(blockNumber int64, txIndex int32) (*servertypes.TxResult, error) {
 	return nil, nil
+}
+
+func mockBackendHeaderAndBlock(t *testing.T, backend *Backend) {
+	t.Helper()
+	client := backend.ClientCtx.Client.(*mocks.Client)
+	mockHeader := &tmtypes.Header{
+		Height:  1,
+		Time:    time.Now(),
+		ChainID: constants.ExampleChainID.ChainID,
+	}
+	mockBlock := &tmtypes.Block{Header: *mockHeader}
+	client.On("Header", mock.Anything, mock.Anything).Return(&tmrpctypes.ResultHeader{
+		Header: mockHeader,
+	}, nil).Maybe()
+	client.On("Block", mock.Anything, mock.Anything).Return(&tmrpctypes.ResultBlock{
+		Block: mockBlock,
+	}, nil).Maybe()
+	client.On("BlockResults", mock.Anything, mock.Anything).Return(&tmrpctypes.ResultBlockResults{
+		Height:     1,
+		TxsResults: []*abcitypes.ExecTxResult{},
+	}, nil).Maybe()
+	client.On("ConsensusParams", mock.Anything, mock.Anything).Return((*tmrpctypes.ResultConsensusParams)(nil), errors.New("consensus params not found")).Maybe()
+}
+
+func newAccessListBackend(t *testing.T) (*Backend, *mocks.EVMQueryClient) {
+	t.Helper()
+	backend := setupMockBackend(t)
+	mockBackendHeaderAndBlock(t, backend)
+	if evmtypes.GetChainConfig() == nil {
+		require.NoError(t, evmtypes.SetChainConfig(evmtypes.DefaultChainConfig(constants.ExampleChainID.EVMChainID)))
+	}
+
+	queryClient := mocks.NewEVMQueryClient(t)
+	backend.QueryClient.QueryClient = queryClient
+	// BlockNumber resolves the latest height from the gRPC block height
+	// header returned by any query, so the Params mock must set it.
+	queryClient.On("Params", mock.Anything, mock.Anything, mock.Anything).Return(
+		func(_ context.Context, _ *evmtypes.QueryParamsRequest, opts ...grpc.CallOption) (*evmtypes.QueryParamsResponse, error) {
+			for _, opt := range opts {
+				if h, ok := opt.(grpc.HeaderCallOption); ok {
+					*h.HeaderAddr = metadata.Pairs(grpctypes.GRPCBlockHeightHeader, "1")
+				}
+			}
+			return &evmtypes.QueryParamsResponse{Params: evmtypes.DefaultParams()}, nil
+		},
+		nil,
+	).Maybe()
+	queryClient.On("BaseFee", mock.Anything, mock.Anything).Return(&evmtypes.QueryBaseFeeResponse{}, nil).Maybe()
+	queryClient.On("ValidatorAccount", mock.Anything, mock.Anything).Return((*evmtypes.QueryValidatorAccountResponse)(nil), errors.New("validator not found")).Maybe()
+
+	return backend, queryClient
+}
+
+func toProtoAccessList(accessList ethtypes.AccessList) []evmtypes.AccessTuple {
+	entries := make([]evmtypes.AccessTuple, 0, len(accessList))
+	for _, entry := range accessList {
+		storageKeys := make([]string, 0, len(entry.StorageKeys))
+		for _, key := range entry.StorageKeys {
+			storageKeys = append(storageKeys, key.Hex())
+		}
+		entries = append(entries, evmtypes.AccessTuple{
+			Address:     entry.Address.Hex(),
+			StorageKeys: storageKeys,
+		})
+	}
+	return entries
+}
+
+func TestCreateAccessListIteratesUntilConvergence(t *testing.T) {
+	backend, queryClient := newAccessListBackend(t)
+
+	from := common.HexToAddress("0x1234567890abcdef1234567890abcdef12345678")
+	to := common.HexToAddress("0xabcdefabcdefabcdefabcdefabcdefabcdefabcdef")
+	touched := common.HexToAddress("0x1111111111111111111111111111111111111111")
+	slot := common.HexToHash("0x01")
+	gas := hexutil.Uint64(100_000)
+	gasPrice := (*hexutil.Big)(big.NewInt(20_000_000_000))
+	nonce := hexutil.Uint64(1)
+
+	args := evmtypes.TransactionArgs{
+		From:     &from,
+		To:       &to,
+		Gas:      &gas,
+		GasPrice: gasPrice,
+		Nonce:    &nonce,
+	}
+
+	firstList := ethtypes.AccessList{{Address: touched, StorageKeys: []common.Hash{}}}
+	secondList := ethtypes.AccessList{{Address: touched, StorageKeys: []common.Hash{slot}}}
+
+	queryClient.On("CreateAccessList", mock.Anything, mock.Anything, mock.Anything).Return(&evmtypes.CreateAccessListResponse{
+		AccessList: toProtoAccessList(firstList),
+		GasUsed:    21000,
+	}, nil).Once()
+	queryClient.On("CreateAccessList", mock.Anything, mock.Anything, mock.Anything).Return(&evmtypes.CreateAccessListResponse{
+		AccessList: toProtoAccessList(secondList),
+		GasUsed:    42000,
+	}, nil).Once()
+	queryClient.On("CreateAccessList", mock.Anything, mock.Anything, mock.Anything).Return(&evmtypes.CreateAccessListResponse{
+		AccessList: toProtoAccessList(secondList),
+		GasUsed:    43000,
+	}, nil).Once()
+
+	blockNum := rpctypes.BlockNumber(1)
+	result, err := backend.CreateAccessList(context.Background(), args, rpctypes.BlockNumberOrHash{BlockNumber: &blockNum}, nil)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	require.Equal(t, secondList, *result.AccessList)
+	require.Equal(t, hexutil.Uint64(43000), *result.GasUsed)
+	require.Empty(t, result.Error)
+
+	var requests []*evmtypes.EthCallRequest
+	for _, call := range queryClient.Calls {
+		if call.Method == "CreateAccessList" {
+			requests = append(requests, call.Arguments.Get(1).(*evmtypes.EthCallRequest))
+		}
+	}
+	require.Len(t, requests, 3)
+	// The first request uses the caller's (empty) access list.
+	var firstArgs evmtypes.TransactionArgs
+	require.NoError(t, json.Unmarshal(requests[0].Args, &firstArgs))
+	require.Empty(t, firstArgs.AccessList)
+	// The following requests carry the list returned by the previous iteration.
+	var secondArgs evmtypes.TransactionArgs
+	require.NoError(t, json.Unmarshal(requests[1].Args, &secondArgs))
+	require.Equal(t, firstList, *secondArgs.AccessList)
+	var thirdArgs evmtypes.TransactionArgs
+	require.NoError(t, json.Unmarshal(requests[2].Args, &thirdArgs))
+	require.Equal(t, secondList, *thirdArgs.AccessList)
+}
+
+func TestCreateAccessListConvergedWithInputList(t *testing.T) {
+	backend, queryClient := newAccessListBackend(t)
+
+	from := common.HexToAddress("0x1234567890abcdef1234567890abcdef12345678")
+	to := common.HexToAddress("0xabcdefabcdefabcdefabcdefabcdefabcdefabcdef")
+	key1 := common.HexToHash("0x01")
+	key2 := common.HexToHash("0x02")
+	gas := hexutil.Uint64(100_000)
+	gasPrice := (*hexutil.Big)(big.NewInt(20_000_000_000))
+	nonce := hexutil.Uint64(1)
+	// The input list has the storage keys in reverse order.
+	inputList := ethtypes.AccessList{{Address: to, StorageKeys: []common.Hash{key2, key1}}}
+	// The tracer returns the canonical list with sorted storage keys.
+	canonicalList := ethtypes.AccessList{{Address: to, StorageKeys: []common.Hash{key1, key2}}}
+
+	args := evmtypes.TransactionArgs{
+		From:       &from,
+		To:         &to,
+		Gas:        &gas,
+		GasPrice:   gasPrice,
+		Nonce:      &nonce,
+		AccessList: &inputList,
+	}
+
+	queryClient.On("CreateAccessList", mock.Anything, mock.Anything, mock.Anything).Return(&evmtypes.CreateAccessListResponse{
+		AccessList: toProtoAccessList(canonicalList),
+		GasUsed:    21000,
+		VmError:    "execution reverted",
+	}, nil).Once()
+
+	blockNum := rpctypes.BlockNumber(1)
+	result, err := backend.CreateAccessList(context.Background(), args, rpctypes.BlockNumberOrHash{BlockNumber: &blockNum}, nil)
+	require.NoError(t, err)
+	require.Equal(t, canonicalList, *result.AccessList)
+	require.Equal(t, hexutil.Uint64(21000), *result.GasUsed)
+	require.Equal(t, "execution reverted", result.Error)
+	queryClient.AssertNumberOfCalls(t, "CreateAccessList", 1)
+}
+
+func TestCreateAccessListQueryError(t *testing.T) {
+	backend, queryClient := newAccessListBackend(t)
+
+	from := common.HexToAddress("0x1234567890abcdef1234567890abcdef12345678")
+	to := common.HexToAddress("0xabcdefabcdefabcdefabcdefabcdefabcdefabcdef")
+	gas := hexutil.Uint64(100_000)
+	gasPrice := (*hexutil.Big)(big.NewInt(20_000_000_000))
+	nonce := hexutil.Uint64(1)
+	args := evmtypes.TransactionArgs{
+		From:     &from,
+		To:       &to,
+		Gas:      &gas,
+		GasPrice: gasPrice,
+		Nonce:    &nonce,
+	}
+
+	queryClient.On("CreateAccessList", mock.Anything, mock.Anything, mock.Anything).Return(nil, errors.New("query failed")).Once()
+
+	blockNum := rpctypes.BlockNumber(1)
+	_, err := backend.CreateAccessList(context.Background(), args, rpctypes.BlockNumberOrHash{BlockNumber: &blockNum}, nil)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "failed to apply transaction")
+}
+
+func TestAccessListEqual(t *testing.T) {
+	addrA := common.HexToAddress("0x1111111111111111111111111111111111111111")
+	addrB := common.HexToAddress("0x2222222222222222222222222222222222222222")
+	slot := common.HexToHash("0x01")
+
+	listA := ethtypes.AccessList{
+		{Address: addrA, StorageKeys: []common.Hash{slot}},
+		{Address: addrB, StorageKeys: nil},
+	}
+	listB := ethtypes.AccessList{
+		{Address: addrB, StorageKeys: []common.Hash{}},
+		{Address: addrA, StorageKeys: []common.Hash{slot}},
+	}
+	require.True(t, accessListEqual(listA, listB))
+	require.True(t, accessListEqual(listB, listA))
+
+	require.False(t, accessListEqual(listA, listA[:1]))
+	require.False(t, accessListEqual(listA, ethtypes.AccessList{
+		{Address: addrA, StorageKeys: []common.Hash{}},
+		{Address: addrB, StorageKeys: nil},
+	}))
+	require.False(t, accessListEqual(listA, ethtypes.AccessList{
+		{Address: addrA, StorageKeys: []common.Hash{slot}},
+		{Address: common.HexToAddress("0x3333333333333333333333333333333333333333"), StorageKeys: nil},
+	}))
 }
 
 func TestReceiptsFromCometBlock(t *testing.T) {
