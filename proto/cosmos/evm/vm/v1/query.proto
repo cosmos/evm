@@ -59,6 +59,13 @@ service Query {
     option (google.api.http).get = "/cosmos/evm/vm/v1/eth_call";
   }
 
+  // CreateAccessList executes the given call with the access list tracer and
+  // returns the access list of the accounts and storage slots touched during
+  // the execution.
+  rpc CreateAccessList(EthCallRequest) returns (CreateAccessListResponse) {
+    option (google.api.http).get = "/cosmos/evm/vm/v1/create_access_list";
+  }
+
   // EstimateGas implements the `eth_estimateGas` rpc api
   rpc EstimateGas(EthCallRequest) returns (EstimateGasResponse) {
     option (google.api.http).get = "/cosmos/evm/vm/v1/estimate_gas";
@@ -265,6 +272,17 @@ message EthCallRequest {
   int64 chain_id = 4;
   // state overrides encoded as json
   bytes overrides = 5;
+}
+
+// CreateAccessListResponse defines the response type for creating an access
+// list.
+message CreateAccessListResponse {
+  // access_list is the access list touched by the execution.
+  repeated AccessTuple access_list = 1 [ (gogoproto.nullable) = false ];
+  // gas_used is the gas consumed by the call with the returned access list.
+  uint64 gas_used = 2;
+  // vm_error is the VM error returned by the call, if any.
+  string vm_error = 3;
 }
 
 // EstimateGasResponse defines EstimateGas response

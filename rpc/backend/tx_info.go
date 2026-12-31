@@ -9,9 +9,6 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/core/vm"
-	"github.com/ethereum/go-ethereum/eth/tracers/logger"
-	"github.com/ethereum/go-ethereum/params"
 	"github.com/pkg/errors"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -452,6 +449,27 @@ func (b *Backend) createAccessList(
 ) (_ ethtypes.AccessList, _ uint64, _ error, sysErr error) {
 	ctx, span := tracer.Start(ctx, "createAccessList")
 	defer func() { evmtrace.EndSpanErr(span, sysErr) }()
+
+	// The EVM timeout covers the whole call, including all iterations.
+	if timeout := b.RPCEVMTimeout(); timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+
+	// SetTxDefaults fills a missing nonce from the pending account. A nonce
+	// supplied by a state override must take precedence, as in geth, otherwise
+	// the created contract address would be derived from the wrong nonce.
+	if args.Nonce == nil && overrides != nil {
+		var stateOverride rpctypes.StateOverride
+		if err := json.Unmarshal(*overrides, &stateOverride); err == nil {
+			if account, ok := stateOverride[args.GetFrom()]; ok && account.Nonce != nil {
+				nonce := *account.Nonce
+				args.Nonce = &nonce
+			}
+		}
+	}
+
 	args, err := b.SetTxDefaults(ctx, args)
 	if err != nil {
 		b.Logger.Error("failed to set tx defaults", "error", err)
@@ -464,102 +482,158 @@ func (b *Backend) createAccessList(
 		return nil, 0, nil, err
 	}
 
-	addressesToExclude, err := b.getAccessListExcludes(ctx, args, blockNum)
+	traceArgs, err := b.initAccessListArgs(ctx, args, blockNum)
 	if err != nil {
-		b.Logger.Error("failed to get access list excludes", "error", err)
+		b.Logger.Error("failed to init access list args", "error", err)
 		return nil, 0, nil, err
 	}
 
-	prevTracer, traceArgs, err := b.initAccessListTracer(ctx, args, blockNum, addressesToExclude)
+	header, err := b.CometHeaderByNumber(ctx, blockNum)
 	if err != nil {
-		b.Logger.Error("failed to init access list tracer", "error", err)
-		return nil, 0, nil, err
+		// the error message imitates geth behavior
+		return nil, 0, nil, errors.New("header not found")
+	}
+
+	// Start from the access list supplied by the caller, if any.
+	accessList := ethtypes.AccessList{}
+	if traceArgs.AccessList != nil {
+		accessList = *traceArgs.AccessList
 	}
 
 	// iteratively expand the access list
 	for {
-		accessList := prevTracer.AccessList()
+		if err := ctx.Err(); err != nil {
+			return nil, 0, nil, err
+		}
+
 		traceArgs.AccessList = &accessList
-		res, err := b.DoCall(ctx, *traceArgs, blockNum, overrides)
+		res, err := b.queryAccessList(ctx, *traceArgs, blockNum, header, overrides)
 		if err != nil {
 			b.Logger.Error("failed to apply transaction", "error", err)
 			return nil, 0, nil, fmt.Errorf("failed to apply transaction: %v err: %v", traceArgs.ToTransaction(ethtypes.LegacyTxType).Hash(), err)
 		}
 
+		newAccessList := accessListFromProto(res.AccessList)
+
 		// Check if access list has converged (no new addresses/slots accessed)
-		newTracer := logger.NewAccessListTracer(accessList, addressesToExclude)
-		if newTracer.Equal(prevTracer) {
-			b.Logger.Info("access list converged", "accessList", accessList)
+		if accessListEqual(newAccessList, accessList) {
+			b.Logger.Info("access list converged", "accessList", newAccessList)
 			var vmErr error
 			if res.VmError != "" {
 				b.Logger.Error("vm error after access list converged", "vmError", res.VmError)
 				vmErr = errors.New(res.VmError)
 			}
-			return accessList, res.GasUsed, vmErr, nil
+			return newAccessList, res.GasUsed, vmErr, nil
 		}
-		prevTracer = newTracer
+		accessList = newAccessList
 	}
 }
 
-// getAccessListExcludes returns the addresses to exclude from the access list.
-// This includes the sender account, the target account (if provided), precompiles,
-// and any addresses in the authorization list.
-func (b *Backend) getAccessListExcludes(ctx context.Context, args evmtypes.TransactionArgs, blockNum rpctypes.BlockNumber) (_ map[common.Address]struct{}, err error) {
-	ctx, span := tracer.Start(ctx, "getAccessListExcludes")
-	defer func() { evmtrace.EndSpanErr(span, err) }()
-	header, err := b.HeaderByNumber(ctx, blockNum)
+// queryAccessList runs the call with the access list tracer and returns the
+// access list accumulated during the execution.
+func (b *Backend) queryAccessList(
+	ctx context.Context,
+	args evmtypes.TransactionArgs,
+	blockNum rpctypes.BlockNumber,
+	header *cmtrpctypes.ResultHeader,
+	overrides *json.RawMessage,
+) (*evmtypes.CreateAccessListResponse, error) {
+	bz, err := json.Marshal(&args)
 	if err != nil {
-		b.Logger.Error("failed to get header by number", "error", err)
 		return nil, err
 	}
 
-	// exclude sender and precompiles
-	addressesToExclude := make(map[common.Address]struct{})
-	addressesToExclude[args.GetFrom()] = struct{}{}
-	if args.To != nil {
-		addressesToExclude[*args.To] = struct{}{}
+	var bzOverrides []byte
+	if overrides != nil {
+		bzOverrides = *overrides
 	}
 
-	isMerge := b.ChainConfig().MergeNetsplitBlock != nil
-	precompiles := vm.ActivePrecompiles(b.ChainConfig().Rules(header.Number, isMerge, header.Time))
-	for _, addr := range precompiles {
-		addressesToExclude[addr] = struct{}{}
+	req := evmtypes.EthCallRequest{
+		Args:            bz,
+		GasCap:          b.RPCGasCap(),
+		ProposerAddress: sdk.ConsAddress(header.Header.ProposerAddress),
+		ChainId:         b.EvmChainID.Int64(),
+		Overrides:       bzOverrides,
 	}
 
-	// check if enough gas was provided to cover all authorization lists
-	maxAuthorizations := uint64(*args.Gas) / params.CallNewAccountGas
-	if uint64(len(args.AuthorizationList)) > maxAuthorizations {
-		b.Logger.Error("insufficient gas to process all authorizations", "maxAuthorizations", maxAuthorizations)
-		return nil, errors.New("insufficient gas to process all authorizations")
-	}
+	// From NewContextWithHeight: if the provided height is 0,
+	// it will return an empty context and the gRPC query will use
+	// the latest block height for querying.
+	ctx = rpctypes.ContextWithHeight(ctx, blockNum.Int64())
 
-	for _, auth := range args.AuthorizationList {
-		// validate authorization (duplicating stateTransition.validateAuthorization() logic from geth: https://github.com/ethereum/go-ethereum/blob/bf8f63dcd27e178bd373bfe41ea718efee2851dd/core/state_transition.go#L575)
-		nonceOverflow := auth.Nonce+1 < auth.Nonce
-		invalidChainID := !auth.ChainID.IsZero() && auth.ChainID.CmpBig(b.ChainConfig().ChainID) != 0
-		if nonceOverflow || invalidChainID {
-			b.Logger.Error("invalid authorization", "auth", auth)
-			continue
-		}
-		if authority, err := auth.Authority(); err == nil {
-			addressesToExclude[authority] = struct{}{}
-		}
-	}
-
-	b.Logger.Debug("access list excludes created", "addressesToExclude", addressesToExclude)
-	return addressesToExclude, nil
+	return b.QueryClient.CreateAccessList(ctx, &req)
 }
 
-// initAccessListTracer initializes the access list tracer for the transaction.
-// It sets the default call arguments and creates a new access list tracer.
-// If an access list is provided in args, it uses that instead of creating a new one.
-func (b *Backend) initAccessListTracer(ctx context.Context, args evmtypes.TransactionArgs, blockNum rpctypes.BlockNumber, addressesToExclude map[common.Address]struct{}) (*logger.AccessListTracer, *evmtypes.TransactionArgs, error) {
-	ctx, span := tracer.Start(ctx, "initAccessListTracer")
+// accessListFromProto converts the access list returned by the query into the
+// Ethereum access list type.
+func accessListFromProto(entries []evmtypes.AccessTuple) ethtypes.AccessList {
+	accessList := make(ethtypes.AccessList, 0, len(entries))
+	for _, entry := range entries {
+		storageKeys := make([]common.Hash, 0, len(entry.StorageKeys))
+		for _, key := range entry.StorageKeys {
+			storageKeys = append(storageKeys, common.HexToHash(key))
+		}
+		accessList = append(accessList, ethtypes.AccessTuple{
+			Address:     common.HexToAddress(entry.Address),
+			StorageKeys: storageKeys,
+		})
+	}
+	return accessList
+}
+
+// accessListEqual reports whether two access lists contain the same addresses
+// and storage slots, regardless of their ordering.
+func accessListEqual(a, b ethtypes.AccessList) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	entries := make(map[common.Address]map[common.Hash]struct{}, len(a))
+	for _, entry := range a {
+		if _, ok := entries[entry.Address]; ok {
+			return false
+		}
+		slots := make(map[common.Hash]struct{}, len(entry.StorageKeys))
+		for _, key := range entry.StorageKeys {
+			if _, ok := slots[key]; ok {
+				return false
+			}
+			slots[key] = struct{}{}
+		}
+		entries[entry.Address] = slots
+	}
+	seen := make(map[common.Address]struct{}, len(b))
+	for _, entry := range b {
+		if _, ok := seen[entry.Address]; ok {
+			return false
+		}
+		seen[entry.Address] = struct{}{}
+
+		slots, ok := entries[entry.Address]
+		if !ok || len(slots) != len(entry.StorageKeys) {
+			return false
+		}
+		entrySlots := make(map[common.Hash]struct{}, len(entry.StorageKeys))
+		for _, key := range entry.StorageKeys {
+			if _, ok := entrySlots[key]; ok {
+				return false
+			}
+			entrySlots[key] = struct{}{}
+			if _, ok := slots[key]; !ok {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// initAccessListArgs fills in the default call arguments for the transaction.
+func (b *Backend) initAccessListArgs(ctx context.Context, args evmtypes.TransactionArgs, blockNum rpctypes.BlockNumber) (*evmtypes.TransactionArgs, error) {
+	ctx, span := tracer.Start(ctx, "initAccessListArgs")
 	defer span.End()
 	header, err := b.HeaderByNumber(ctx, blockNum)
 	if err != nil {
 		b.Logger.Error("failed to get header by number", "error", err)
-		return nil, nil, err
+		return nil, err
 	}
 
 	if args.Nonce == nil {
@@ -567,21 +641,15 @@ func (b *Backend) initAccessListTracer(ctx context.Context, args evmtypes.Transa
 		nonce, err := b.getAccountNonce(ctx, args.GetFrom(), pending, blockNum.Int64(), b.Logger)
 		if err != nil {
 			b.Logger.Error("failed to get account nonce", "error", err)
-			return nil, nil, err
+			return nil, err
 		}
 		nonce64 := hexutil.Uint64(nonce)
 		args.Nonce = &nonce64
 	}
 	if err = args.CallDefaults(b.RPCGasCap(), header.BaseFee, b.ChainConfig().ChainID); err != nil {
 		b.Logger.Error("failed to set default call args", "error", err)
-		return nil, nil, err
+		return nil, err
 	}
 
-	tracer := logger.NewAccessListTracer(nil, addressesToExclude)
-	if args.AccessList != nil {
-		tracer = logger.NewAccessListTracer(*args.AccessList, addressesToExclude)
-	}
-
-	b.Logger.Debug("access list tracer initialized", "tracer", tracer)
-	return tracer, &args, nil
+	return &args, nil
 }

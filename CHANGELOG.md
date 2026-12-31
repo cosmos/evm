@@ -6,11 +6,15 @@
 
 ### API-BREAKING
 
+- [\#1451](https://github.com/cosmos/evm/pull/1451) Add the `CreateAccessList` method to the `x/vm` gRPC `QueryServer` interface. External implementations of the interface must implement it.
+
 ### IMPROVEMENTS
 
 ### FEATURES
 
 ### BUG FIXES
+
+- [\#1451](https://github.com/cosmos/evm/pull/1451) Fix `eth_createAccessList` returning the input access list unchanged: trace the call with the access list tracer and iterate until the access list converges.
 
 ## v0.8.0
 

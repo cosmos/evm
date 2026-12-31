@@ -11,6 +11,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/crypto"
 	ethlogger "github.com/ethereum/go-ethereum/eth/tracers/logger"
@@ -2278,6 +2279,230 @@ func (s *KeeperTestSuite) TestEthCall() {
 			defaultEvmParams := types.DefaultParams()
 			err = s.Network.App.GetEVMKeeper().SetParams(s.Network.GetContext(), defaultEvmParams)
 			s.Require().NoError(err)
+		})
+	}
+}
+
+func (s *KeeperTestSuite) TestCreateAccessList() {
+	s.SetupTest()
+
+	ctx := s.Network.GetContext()
+	from := s.Keyring.GetAddr(0)
+	to := common.HexToAddress("0x000000000000000000000000000000000000c0de")
+	other := common.HexToAddress("0x1111111111111111111111111111111111111111")
+	slot := common.HexToHash("0x01")
+	precompile := common.HexToAddress("0x0000000000000000000000000000000000000001")
+
+	balanceCode := func(addr common.Address) string {
+		// PUSH20 addr; BALANCE; STOP
+		return "0x73" + strings.ToLower(addr.Hex()[2:]) + "3100"
+	}
+	// PUSH1 0x01; SLOAD; POP; STOP
+	storageCode := "0x6001545000"
+
+	newCallReq := func(args *types.TransactionArgs, overrides any) *types.EthCallRequest {
+		bz, err := json.Marshal(args)
+		s.Require().NoError(err)
+
+		var bzOverrides []byte
+		if overrides != nil {
+			bzOverrides, err = json.Marshal(overrides)
+			s.Require().NoError(err)
+		}
+
+		return &types.EthCallRequest{
+			Args:      bz,
+			GasCap:    config.DefaultGasCap,
+			Overrides: bzOverrides,
+		}
+	}
+
+	gas := hexutil.Uint64(100_000)
+	newReq := func(code string) *types.EthCallRequest {
+		return newCallReq(&types.TransactionArgs{
+			From: &from,
+			To:   &to,
+			Gas:  &gas,
+		}, map[string]map[string]any{
+			to.Hex(): {"code": code},
+		})
+	}
+
+	// Contract creation requests.
+	nonce7 := hexutil.Uint64(7)
+	createdWithNonce7 := crypto.CreateAddress(from, uint64(nonce7))
+	dataWithNonce7 := hexutil.Bytes(common.FromHex(balanceCode(createdWithNonce7)))
+
+	createdNonce := s.Network.App.GetEVMKeeper().GetNonce(ctx, from)
+	createdFromState := crypto.CreateAddress(from, createdNonce)
+	dataFromState := hexutil.Bytes(common.FromHex(balanceCode(createdFromState)))
+
+	newCreateReq := func(data *hexutil.Bytes, nonce *hexutil.Uint64, overrides any) *types.EthCallRequest {
+		return newCallReq(&types.TransactionArgs{
+			From:  &from,
+			Data:  data,
+			Gas:   &gas,
+			Nonce: nonce,
+		}, overrides)
+	}
+
+	// EIP-7702 authorization requests.
+	authorityKey := s.Keyring.GetKey(1)
+	authority := authorityKey.Addr
+	authorityNonce := s.Network.App.GetEVMKeeper().GetNonce(ctx, authority)
+	authTarget := common.HexToAddress("0x000000000000000000000000000000000000a11c")
+	chainID := types.GetEthChainConfig().ChainID
+
+	newAuthReq := func(auth ethtypes.SetCodeAuthorization) *types.EthCallRequest {
+		return newCallReq(&types.TransactionArgs{
+			From:              &from,
+			To:                &to,
+			Gas:               &gas,
+			AuthorizationList: []ethtypes.SetCodeAuthorization{auth},
+		}, map[string]map[string]any{
+			to.Hex(): {"code": balanceCode(authority)},
+		})
+	}
+
+	testCases := []struct {
+		name     string
+		req      func() *types.EthCallRequest
+		wantList ethtypes.AccessList
+		expErr   bool
+	}{
+		{
+			name: "balance touches another account",
+			req:  func() *types.EthCallRequest { return newReq(balanceCode(other)) },
+			wantList: ethtypes.AccessList{
+				{Address: other, StorageKeys: []common.Hash{}},
+			},
+		},
+		{
+			name: "storage read touches a slot",
+			req:  func() *types.EthCallRequest { return newReq(storageCode) },
+			wantList: ethtypes.AccessList{
+				{Address: to, StorageKeys: []common.Hash{slot}},
+			},
+		},
+		{
+			name: "sender and active precompile are excluded",
+			req: func() *types.EthCallRequest {
+				return newReq("0x73" + strings.ToLower(from.Hex()[2:]) + "31" + "73" + strings.ToLower(precompile.Hex()[2:]) + "3100")
+			},
+			wantList: ethtypes.AccessList{},
+		},
+		{
+			name: "target address is excluded",
+			req: func() *types.EthCallRequest {
+				// ADDRESS; BALANCE; STOP
+				return newReq("0x303100")
+			},
+			wantList: ethtypes.AccessList{},
+		},
+		{
+			name:     "created contract address is excluded",
+			req:      func() *types.EthCallRequest { return newCreateReq(&dataFromState, nil, nil) },
+			wantList: ethtypes.AccessList{},
+		},
+		{
+			name: "explicit nonce is used for the created contract address",
+			req: func() *types.EthCallRequest {
+				return newCreateReq(&dataWithNonce7, &nonce7, nil)
+			},
+			wantList: ethtypes.AccessList{},
+		},
+		{
+			name: "state override nonce is used for the created contract address",
+			req: func() *types.EthCallRequest {
+				return newCreateReq(&dataWithNonce7, nil, map[string]map[string]any{
+					from.Hex(): {"nonce": "0x7"},
+				})
+			},
+			wantList: ethtypes.AccessList{},
+		},
+		{
+			name: "valid EIP-7702 authority is excluded",
+			req: func() *types.EthCallRequest {
+				auth := s.SignSetCodeAuthorization(authorityKey, ethtypes.SetCodeAuthorization{
+					ChainID: *uint256.MustFromBig(chainID),
+					Address: authTarget,
+					Nonce:   authorityNonce,
+				})
+				return newAuthReq(auth)
+			},
+			wantList: ethtypes.AccessList{},
+		},
+		{
+			name: "EIP-7702 authority with invalid chain id is not excluded",
+			req: func() *types.EthCallRequest {
+				auth := s.SignSetCodeAuthorization(authorityKey, ethtypes.SetCodeAuthorization{
+					ChainID: *uint256.MustFromBig(new(big.Int).Add(chainID, big.NewInt(1))),
+					Address: authTarget,
+					Nonce:   authorityNonce,
+				})
+				return newAuthReq(auth)
+			},
+			wantList: ethtypes.AccessList{
+				{Address: authority, StorageKeys: []common.Hash{}},
+			},
+		},
+		{
+			name: "EIP-7702 authority with nonce overflow is not excluded",
+			req: func() *types.EthCallRequest {
+				auth := s.SignSetCodeAuthorization(authorityKey, ethtypes.SetCodeAuthorization{
+					ChainID: *uint256.MustFromBig(chainID),
+					Address: authTarget,
+					Nonce:   math.MaxUint64,
+				})
+				return newAuthReq(auth)
+			},
+			wantList: ethtypes.AccessList{
+				{Address: authority, StorageKeys: []common.Hash{}},
+			},
+		},
+		{
+			name: "invalid overrides",
+			req: func() *types.EthCallRequest {
+				req := newReq(balanceCode(other))
+				req.Overrides = []byte("invalid")
+				return req
+			},
+			expErr: true,
+		},
+		{
+			name: "invalid args",
+			req: func() *types.EthCallRequest {
+				req := newReq(balanceCode(other))
+				req.Args = []byte("invalid")
+				return req
+			},
+			expErr: true,
+		},
+	}
+
+	for _, tc := range testCases {
+		s.Run(tc.name, func() {
+			res, err := s.Network.GetEvmClient().CreateAccessList(ctx, tc.req())
+			if tc.expErr {
+				s.Require().Error(err)
+				return
+			}
+			s.Require().NoError(err)
+			s.Require().Empty(res.VmError)
+			s.Require().Greater(res.GasUsed, uint64(0))
+
+			got := make(ethtypes.AccessList, 0, len(res.AccessList))
+			for _, entry := range res.AccessList {
+				storageKeys := make([]common.Hash, 0, len(entry.StorageKeys))
+				for _, key := range entry.StorageKeys {
+					storageKeys = append(storageKeys, common.HexToHash(key))
+				}
+				got = append(got, ethtypes.AccessTuple{
+					Address:     common.HexToAddress(entry.Address),
+					StorageKeys: storageKeys,
+				})
+			}
+			s.Require().Equal(tc.wantList, got)
 		})
 	}
 }
