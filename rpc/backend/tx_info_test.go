@@ -487,6 +487,20 @@ func TestAccessListEqual(t *testing.T) {
 		{Address: addrA, StorageKeys: []common.Hash{slot}},
 		{Address: common.HexToAddress("0x3333333333333333333333333333333333333333"), StorageKeys: nil},
 	}))
+	require.False(t, accessListEqual(
+		ethtypes.AccessList{
+			{Address: addrA, StorageKeys: []common.Hash{slot}},
+			{Address: addrB, StorageKeys: nil},
+		},
+		ethtypes.AccessList{
+			{Address: addrA, StorageKeys: []common.Hash{slot}},
+			{Address: addrA, StorageKeys: []common.Hash{slot}},
+		},
+	))
+	require.False(t, accessListEqual(
+		ethtypes.AccessList{{Address: addrA, StorageKeys: []common.Hash{slot}}},
+		ethtypes.AccessList{{Address: addrA, StorageKeys: []common.Hash{slot, slot}}},
+	))
 }
 
 func TestReceiptsFromCometBlock(t *testing.T) {

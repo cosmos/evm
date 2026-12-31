@@ -300,9 +300,18 @@ func (k Keeper) decodeEthCallRequest(ctx sdk.Context, req *types.EthCallRequest)
 		return nil, nil, nil, status.Error(codes.Internal, err.Error())
 	}
 
-	// ApplyMessageWithConfig expect correct nonce set in msg
-	nonce := k.GetNonce(ctx, args.GetFrom())
-	args.Nonce = (*hexutil.Uint64)(&nonce)
+	// ApplyMessageWithConfig expects the correct nonce in msg. An explicit
+	// nonce wins, and a nonce from state overrides is applied first, matching
+	// geth's eth_call and eth_createAccessList behavior.
+	if args.Nonce == nil {
+		nonce := k.GetNonce(ctx, args.GetFrom())
+		if overrides != nil {
+			if account, ok := (*overrides)[args.GetFrom()]; ok && account.Nonce != nil {
+				nonce = uint64(*account.Nonce)
+			}
+		}
+		args.Nonce = (*hexutil.Uint64)(&nonce)
+	}
 
 	if err := args.CallDefaults(req.GasCap, cfg.BaseFee, types.GetEthChainConfig().ChainID); err != nil {
 		return nil, nil, nil, status.Error(codes.InvalidArgument, err.Error())

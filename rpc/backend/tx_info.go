@@ -449,6 +449,14 @@ func (b *Backend) createAccessList(
 ) (_ ethtypes.AccessList, _ uint64, _ error, sysErr error) {
 	ctx, span := tracer.Start(ctx, "createAccessList")
 	defer func() { evmtrace.EndSpanErr(span, sysErr) }()
+
+	// The EVM timeout covers the whole call, including all iterations.
+	if timeout := b.RPCEVMTimeout(); timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+
 	args, err := b.SetTxDefaults(ctx, args)
 	if err != nil {
 		b.Logger.Error("failed to set tx defaults", "error", err)
@@ -471,13 +479,6 @@ func (b *Backend) createAccessList(
 	if err != nil {
 		// the error message imitates geth behavior
 		return nil, 0, nil, errors.New("header not found")
-	}
-
-	// The EVM timeout covers the whole iterative call, not every iteration.
-	if timeout := b.RPCEVMTimeout(); timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, timeout)
-		defer cancel()
 	}
 
 	// Start from the access list supplied by the caller, if any.
@@ -575,13 +576,25 @@ func accessListEqual(a, b ethtypes.AccessList) bool {
 	}
 	entries := make(map[common.Address]map[common.Hash]struct{}, len(a))
 	for _, entry := range a {
+		if _, ok := entries[entry.Address]; ok {
+			return false
+		}
 		slots := make(map[common.Hash]struct{}, len(entry.StorageKeys))
 		for _, key := range entry.StorageKeys {
+			if _, ok := slots[key]; ok {
+				return false
+			}
 			slots[key] = struct{}{}
 		}
 		entries[entry.Address] = slots
 	}
+	seen := make(map[common.Address]struct{}, len(b))
 	for _, entry := range b {
+		if _, ok := seen[entry.Address]; ok {
+			return false
+		}
+		seen[entry.Address] = struct{}{}
+
 		slots, ok := entries[entry.Address]
 		if !ok || len(slots) != len(entry.StorageKeys) {
 			return false
